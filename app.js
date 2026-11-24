@@ -24,12 +24,16 @@
   /* ---------- Storage ---------- */
 
   const dbReady = new Promise((resolve, reject) => {
-    const req = indexedDB.open('fashion-study', 1);
-    req.onupgradeneeded = () => {
+    const req = indexedDB.open('fashion-study', 2);
+    req.onupgradeneeded = (e) => {
       const d = req.result;
-      d.createObjectStore('garments', { keyPath: 'id' });
-      d.createObjectStore('photos', { keyPath: 'id' });
-      d.createObjectStore('cardUser', { keyPath: 'id' });
+      if (e.oldVersion < 1) {
+        d.createObjectStore('garments', { keyPath: 'id' });
+        d.createObjectStore('photos', { keyPath: 'id' });
+        d.createObjectStore('cardUser', { keyPath: 'id' });
+      }
+      // Textbook PDFs, keyed by BOOKS id. Kept out of backups (they're large).
+      if (e.oldVersion < 2) d.createObjectStore('books', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -445,9 +449,17 @@
     const t = TECH[id];
     if (!t) return notFound('Technique');
     const card = CARDS[id];
-    const user = (await db.get('cardUser', id)) || { id, chapter: '', videoUrl: '', notes: '' };
+    const user = (await db.get('cardUser', id)) || { id, chapter: '', pdfPage: '', videoUrl: '', notes: '' };
     const garments = (await db.all('garments')).filter((g) => g.features.some((f) => f.techniqueId === id));
-    const book = card && BOOKS[card.sources.book];
+    const bookId = card && card.sources.book;
+    const book = card && BOOKS[bookId];
+    // A bundled PDF (BOOKS[id].pdf) wins; otherwise fall back to one the user added.
+    const pdf = card && (book.pdf ? { name: book.pdf, bundled: true } : await db.get('books', bookId));
+    const pdfUrl = pdf && (pdf.bundled ? book.pdf : urlFor(pdf.blob));
+    const suggested = card && BOOK_PAGES[bookId]?.[id];
+    if (!user.pdfPage && suggested) user.pdfPage = String(suggested);
+    const page = parseInt(user.pdfPage, 10);
+    const pdfAt = (n) => pdfUrl + (n > 0 ? `#page=${n}` : '');
     const list = (items, tag) => `<${tag}>${items.map((s) => `<li>${esc(s)}</li>`).join('')}</${tag}>`;
     const ext = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
 
@@ -466,9 +478,21 @@
       <h2>Learn from</h2>
       <div class="box">
         <h3>Textbook</h3>
-        <p>${ext(book.url, book.title)}, ${esc(book.author)}</p>
+        <p><strong>${esc(book.title)}</strong>, ${esc(book.author)}</p>
         <label for="chapter">Chapter and pages in my copy</label>
         <input id="chapter" type="text" value="${esc(user.chapter)}" placeholder="Look it up in the contents and note it here">
+        ${pdf ? `
+        <label for="pdf-page">Open the PDF at page (the PDF viewer's page number)</label>
+        <div class="row">
+          <input id="pdf-page" type="number" min="1" value="${esc(user.pdfPage)}" placeholder="e.g. 42" style="max-width:120px">
+          <button type="button" id="pdf-go">Go</button>
+          ${suggested && String(suggested) !== String(user.pdfPage) ? `<button type="button" id="pdf-suggested">Back to p. ${suggested}</button>` : ''}
+          <a class="btn" id="pdf-full" href="${pdfAt(page)}" target="_blank" rel="noopener">Open full screen</a>
+        </div>
+        <iframe class="pdf-reader" id="pdf-frame" src="${pdfAt(page)}" title="${esc(book.title)}"></iframe>
+        ${pdf.bundled ? '' : `<p class="small muted">PDF: ${esc(pdf.name)} · <label class="link small" style="display:inline">Replace<input type="file" accept="application/pdf" id="pdf-file" hidden></label></p>`}` : `
+        <p class="small muted" style="margin-top:8px">Add your PDF of this book to read it here. It's stored only in this browser, once for all cards that use the book.</p>
+        <label class="btn">Choose PDF…<input type="file" accept="application/pdf" id="pdf-file" hidden></label>`}
         <h3>Video</h3>
         <ul>${card.sources.videos.map((v) => `<li>${ext(v.url, v.label)}</li>`).join('')}</ul>
         <label for="video-url">The video I watched and would use again (paste link)</label>
@@ -507,12 +531,38 @@
       user.notes = $('#user-notes').value;
       if (card) {
         user.chapter = $('#chapter').value.trim();
+        if ($('#pdf-page')) user.pdfPage = $('#pdf-page').value.trim();
         user.videoUrl = $('#video-url').value.trim();
       }
       await db.put('cardUser', user);
       $('#saved-note').textContent = 'Saved';
       setTimeout(() => { const n = $('#saved-note'); if (n) n.textContent = ''; }, 2000);
     };
+
+    if (!card) return;
+    if ($('#pdf-file')) $('#pdf-file').onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        await db.put('books', { id: bookId, name: file.name, blob: file });
+        render();
+      } catch (err) {
+        alert(`Could not store the PDF: ${err.message || err}`);
+      }
+    };
+    if (pdf) {
+      // Blob URLs only re-navigate on a new src, so reset it to jump pages.
+      const go = () => {
+        const n = parseInt($('#pdf-page').value, 10);
+        const frame = $('#pdf-frame');
+        frame.src = 'about:blank';
+        setTimeout(() => { frame.src = pdfAt(n); }, 0);
+        $('#pdf-full').href = pdfAt(n);
+      };
+      $('#pdf-go').onclick = go;
+      if ($('#pdf-suggested')) $('#pdf-suggested').onclick = () => { $('#pdf-page').value = suggested; go(); };
+      $('#pdf-page').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+    }
   }
 
   /* ---------- Backup ---------- */

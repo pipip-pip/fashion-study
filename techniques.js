@@ -83,12 +83,35 @@ const BOOKS = {
   pstd: {
     title: 'Professional Sewing Techniques for Designers',
     author: 'Julie Cole and Sharon Czachor',
+    pdf: 'books/pstd.pdf', // bundled copy, not in git (see .gitignore)
     url: 'https://librarysupply.co.nz/shop/the-arts/design-industrial-and-commercial-arts-illustration/fashion-and-textile-design/professional-sewing-techniques-for-designers_176302',
   },
   couture: {
     title: 'Couture Sewing Techniques',
     author: 'Claire B. Shaeffer',
     url: 'https://www.powells.com/book/couture-sewing-techniques-revised-updated-9781600853357',
+  },
+};
+
+// Where each technique is explained in the bundled PDF, as PDF viewer page numbers
+// (printed page + 16 for this scan). Found by matching the book's contents headings.
+const BOOK_PAGES = {
+  pstd: {
+    'grainline': 37,        // Ch 2, Grainlines (p. 21)
+    'plain-seam': 158,      // Ch 6, Let's Begin to Stitch (p. 142)
+    'pressing': 72,         // Ch 2, Pressing Equipment / How to Press (p. 56)
+    'seam-finishes': 161,   // Ch 6, Serged Seam Finish (p. 145); more at p. 164
+    'hand-stitches': 186,   // Ch 6, Essential Hand Stitches (p. 170); hem stitches p. 413
+    'hems': 415,            // Ch 15, Hems (p. 399)
+    'french-seam': 183,     // Ch 6, French Seam (p. 167)
+    'flat-felled-seam': 181,// Ch 6, Flat-Felled Seam (p. 165)
+    'hong-kong-seam': 180,  // Ch 6, Hong Kong Finish (p. 164)
+    'darts': 107,           // Ch 4, Darts (p. 91)
+    'curved-seams': 163,    // Ch 6, Shaped Seams (p. 147)
+    'gathers': 172,         // Ch 6, Eased and Gathered Seams (p. 156)
+    'pleats-tucks': 203,    // Ch 7, Tucks and Pleats (p. 187)
+    'interfacing': 90,      // Ch 3, How to Apply Stabilizers (p. 74)
+    'bias-binding': 354,    // Ch 12, Bias Bindings (p. 338); cutting bias p. 152
   },
 };
 
@@ -209,7 +232,7 @@ const CARDS = {
       'Leaving tacking in before pressing, which marks the fabric.',
     ],
     fabrics: 'Any, but they matter most where machine stitching would show or mark: wool suiting, silk, velvet, linings. The catch stitch suits knits and bias hems because it stretches. Use silk thread for tacking fine fabrics as it leaves no press marks.',
-    sources: sources('hand stitches slip stitch catch stitch', 'couture'),
+    sources: sources('hand stitches slip stitch catch stitch'),
   },
 
   'hems': {
@@ -290,7 +313,7 @@ const CARDS = {
       'Catching the garment itself while stitching in the ditch.',
     ],
     fabrics: 'Medium to heavy fabrics in unlined garments: wool, linen, heavy cotton, denim, brocade. Bind with something thin and smooth. Not for sheers (use a French seam) or lightweight drapey fabrics.',
-    sources: sources('hong kong seam finish', 'couture'),
+    sources: sources('hong kong seam finish'),
   },
 
   'darts': {
