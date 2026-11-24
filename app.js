@@ -460,6 +460,7 @@
     if (!user.pdfPage && suggested) user.pdfPage = String(suggested);
     const page = parseInt(user.pdfPage, 10);
     const pdfAt = (n) => pdfUrl + (n > 0 ? `#page=${n}` : '');
+    const lesson = card && LESSONS[id];
     const list = (items, tag) => `<${tag}>${items.map((s) => `<li>${esc(s)}</li>`).join('')}</${tag}>`;
     const ext = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
 
@@ -507,8 +508,16 @@
       <div class="card-body">
         <h3>What it is</h3><p>${esc(card.what)}</p>
         <h3>Why it's used</h3><p>${esc(card.why)}</p>
+        ${lesson ? `</div>
+      <h2>How it's sewn</h2>
+      <div id="stepcard"></div>
+      <h2>Common mistakes</h2>
+      <div class="card-body mistakes">${lesson.mistakes.map((m) => `
+        <div class="mistake">${m.compare || ''}<p${m.compare ? ' class="dg-compare-caption"' : ''}>${esc(m.text)}</p></div>`).join('')}
+      </div>
+      <div class="card-body">` : `
         <h3>How it's sewn</h3>${list(card.steps, 'ol')}
-        <h3>Common mistakes</h3>${list(card.mistakes, 'ul')}
+        <h3>Common mistakes</h3>${list(card.mistakes, 'ul')}`}
         <h3>Fabrics</h3><p>${esc(card.fabrics)}</p>
       </div>` : `
       <div class="box"><p>This card hasn't been written yet. You can still tag garments with this technique and keep class notes below.</p></div>`}
@@ -526,6 +535,8 @@
           <div class="pic">${g.thumb ? `<img src="${g.thumb}" alt="">` : 'No photo'}</div>
           <div class="info"><span class="name">${esc(g.name)}</span>${statusChip(g.status)}</div>
         </a>`).join('')}</div>` : '<p class="muted">None yet. Tag this technique on a garment in the library.</p>'}`;
+
+    if (lesson) StepCard.mount($('#stepcard'), { title: t.name, steps: lesson.steps, done: lesson.done });
 
     $('#save-card').onclick = async () => {
       user.notes = $('#user-notes').value;
@@ -609,5 +620,6 @@
     }
   }
 
+  DG.install();
   render();
 })();

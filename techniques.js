@@ -112,6 +112,7 @@ const BOOK_PAGES = {
     'pleats-tucks': 203,    // Ch 7, Tucks and Pleats (p. 187)
     'interfacing': 90,      // Ch 3, How to Apply Stabilizers (p. 74)
     'bias-binding': 354,    // Ch 12, Bias Bindings (p. 338); cutting bias p. 152
+    'set-in-sleeve': 394,   // Ch 14, Set-in Sleeves (p. 378); chapter starts p. 375
   },
 };
 
@@ -256,24 +257,13 @@ const CARDS = {
   },
 
   'french-seam': {
-    what: 'An enclosed seam sewn in two passes: first with wrong sides together, then turned and sewn again with right sides together, trapping the raw edges inside a narrow tube. From the outside it looks like a plain seam; inside there are no raw edges.',
-    why: 'It gives a clean, strong finish where the inside can be seen through the fabric or where an overlocked edge would look heavy. It is the classic seam for sheer and fine fabrics and a mark of quality in blouses and lingerie.',
-    steps: [
-      'With a 1.5 cm allowance: place the pieces wrong sides together and stitch 1 cm from the edge. (For 1 cm allowance, stitch at 5 mm and 5 mm.)',
-      'Trim the allowance to about 3 mm and press the seam to one side, or open, to get a sharp turn.',
-      'Fold along the seam so right sides are together, with the stitching exactly on the fold; press.',
-      'Stitch 5 mm from the fold, enclosing the trimmed edges.',
-      'Press the finished seam to one side (towards the back, by convention).',
-    ],
-    mistakes: [
-      'Starting right sides together out of habit, which puts the seam on the outside.',
-      'Not trimming closely enough, so "whiskers" of thread poke through the second row of stitching.',
-      'Getting the two stitching widths wrong so the garment ends up bigger or smaller than drafted.',
-      'Using it on tight curves, where the enclosed allowance can\'t spread and the seam puckers.',
-    ],
-    fabrics: 'Chiffon, georgette, organza, voile, lawn, fine silk. Too bulky for medium and heavy fabrics. Works best on straight or gently curved seams such as side seams and sleeve seams.',
+    // Steps and mistakes are visual: see LESSONS in lessons.js.
+    what: 'An enclosed seam sewn in two passes. First wrong sides together, then turned and sewn again right sides together, which traps the raw edges inside a narrow tube. From the outside it looks like a plain seam. Inside, there isn\'t a raw edge in sight.',
+    why: 'You get a clean, strong finish wherever the inside shows through, or where an overlocked edge would look heavy. It\'s the classic seam for sheer and fine fabrics, and a mark of quality in blouses and lingerie.',
+    fabrics: 'Made for chiffon, georgette, organza, voile, lawn and fine silk. Too bulky for medium and heavy fabrics. Best on straight or gently curved seams, like side seams and sleeve seams.',
     sources: sources('french seam'),
   },
+
 
   'flat-felled-seam': {
     what: 'A strong enclosed seam in which one allowance is trimmed, the other is folded around it, and the whole thing is stitched down flat, leaving two parallel rows of stitching on one side. It is the seam on the inside leg of jeans and the side seams of traditional shirts.',
@@ -317,24 +307,22 @@ const CARDS = {
   },
 
   'darts': {
-    what: 'A dart is a stitched, tapering fold that takes fabric out at an edge and releases it at a point, turning flat cloth into a three-dimensional shape. Bust darts point to the fullest part of the bust; waist darts shape between waist and bust or hip; the French dart is a single long, often curved, dart running from the low side seam up towards the bust.',
-    why: 'Darts are the basic unit of fit: they shape fabric over the bust, waist, hip and shoulder blade. They are also the starting point of pattern manipulation, since rotating a dart or converting it into a seam or gathers is how a basic block becomes a design.',
-    steps: [
-      'Mark the dart legs and the point accurately on the wrong side.',
-      'Fold the dart right sides together, matching the legs exactly; pin across the dart.',
-      'Stitch from the wide end to the point. Over the last centimetre, run the stitching right along the fold so it tapers to nothing.',
-      'Do not backstitch at the point: leave long tails and tie a knot, or shorten the stitch length for the last few stitches.',
-      'Press the dart flat as sewn, then over a ham: vertical darts towards the centre, horizontal darts downwards.',
-    ],
-    mistakes: [
-      'Stopping abruptly or backstitching at the point, which leaves a dimple or bubble.',
-      'A stitching line that bows outward instead of running straight (or in the drafted curve).',
-      'Left and right darts of different lengths or angles.',
-      'Pressing flat on the board rather than over a ham, flattening the shape the dart was made to create.',
-    ],
-    fabrics: 'Any woven. On thick fabrics, slash the dart open and press it flat to reduce bulk. On sheers the dart shows through, so sew it very neatly or convert it to gathers or a seam. Stretch knits usually don\'t need darts.',
+    // Steps and mistakes are visual: see LESSONS in lessons.js.
+    what: 'A dart is a stitched, tapering fold. It takes fabric out at an edge and releases it at a point, turning flat cloth into a three-dimensional shape. Bust darts point to the fullest part of the bust. Waist darts shape between waist and bust or hip. The French dart is one long, often curved dart running from the low side seam up towards the bust.',
+    why: 'Darts are the basic unit of fit, shaping fabric over the bust, waist, hip and shoulder blade. They\'re also where pattern manipulation starts: rotate a dart, or turn it into a seam or gathers, and a basic block becomes a design.',
+    fabrics: 'Any woven. On thick fabrics, slash the dart open and press it flat to cut bulk. On sheers the dart shows through, so sew it very neatly or turn it into gathers or a seam. Stretch knits usually don\'t need darts.',
     sources: sources('sewing darts'),
   },
+
+  'set-in-sleeve': {
+    // New card. Steps and mistakes are visual: see LESSONS in lessons.js.
+    // Checked against the textbook, Ch 14 "Sleeves", Set-in Sleeves (printed p. 378).
+    what: 'A sleeve sewn into a round armhole. Its cap is a little longer than the armhole edge it joins, and that extra (the ease) is worked in invisibly, so the sleeve rounds smoothly over the shoulder. Notches guide the match: one for the front, two for the back, and a centre notch that meets the shoulder seam.',
+    why: 'It\'s the classic sleeve of shirts, jackets and dresses. A smooth, pucker-free cap is one of the clearest signs of skilled construction, and it takes practice, so expect to unpick a few.',
+    fabrics: 'Fabrics that ease well, like wool and many medium-weight wovens, are the friendliest. If a fabric won\'t ease and the cap keeps puckering in your sample, try a different fabric or sleeve style.',
+    sources: sources('set in sleeve'),
+  },
+
 
   'curved-seams': {
     what: 'A curved seam joins edges that are not straight: either two matching curves (a neckline to its facing) or an inward curve to an outward curve (a princess seam). Because the seam allowance edge is a different length from the stitching line, the allowance has to be clipped (small snips on inward curves so it can spread) or notched (small wedges cut out of outward curves so it can overlap) before it will lie flat.',
