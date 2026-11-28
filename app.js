@@ -117,7 +117,7 @@
         await view(...m.slice(1));
       } catch (err) {
         console.error(err);
-        app.innerHTML = `<p>Something went wrong: ${esc(err.message || err)}</p>`;
+        app.innerHTML = `<p>This page didn't load: ${esc(err.message || err)}. Reload to try again.</p>`;
       }
       window.scrollTo(0, 0);
       return;
@@ -127,7 +127,7 @@
   window.addEventListener('hashchange', render);
 
   function notFound(what) {
-    app.innerHTML = `<p>${esc(what)} not found. <a href="#/library">Back to the library</a></p>`;
+    app.innerHTML = `<p>We couldn't find that ${esc(what.toLowerCase())}. It may have been deleted. <a href="#/library">Back to the library</a></p>`;
   }
 
   /* ---------- Library ---------- */
@@ -160,7 +160,7 @@
       </div>` : ''}
       <div id="grid"></div>
       <h2>Backup</h2>
-      <p class="muted small">Everything is stored only in this browser on this device. Export a backup file now and then, and use it to move your library to another device.</p>
+      <p class="muted small">Everything lives only in this browser, on this device. Export a backup now and then. It's also how you move your library to another device.</p>
       <div class="row">
         <button id="export">Export backup</button>
         <button id="import">Import backup</button>
@@ -174,10 +174,10 @@
         (!filters.technique || g.features.some((f) => f.techniqueId === filters.technique)));
       const grid = $('#grid');
       if (!garments.length) {
-        grid.innerHTML = `<div class="empty"><p>No garments yet.</p>
-          <p>Add your first one. A photo from your camera roll or a screenshot is enough to start.</p></div>`;
+        grid.innerHTML = `<div class="empty"><p>Your library is empty, for now.</p>
+          <p>Add your first garment. A photo from your camera roll or a screenshot is enough to start.</p></div>`;
       } else if (!shown.length) {
-        grid.innerHTML = '<div class="empty">No garments match these filters.</div>';
+        grid.innerHTML = '<div class="empty">Nothing matches these filters. Try loosening one.</div>';
       } else {
         grid.innerHTML = `<div class="grid">${shown.map((g) => `
           <a class="tile" href="#/garment/${g.id}">
@@ -233,7 +233,7 @@
         : '<p class="muted" style="margin-top:16px">No photos yet. Add some with Edit.</p>'}
 
       <h2>Construction features</h2>
-      <p class="muted small">Tagged by hand for now, using the technique vocabulary. Each one links to its technique card.</p>
+      <p class="muted small">Tag the techniques this garment uses. Each one links to its card, and on a garment marked Made it counts as Sewn on your skill tree.</p>
       <ul class="list" id="features"></ul>
       <form class="addrow" id="add-feature">
         <select id="feat-technique" aria-label="Technique" required>
@@ -258,7 +258,7 @@
           <span class="grow"><a href="#/technique/${f.techniqueId}">${esc(TECH[f.techniqueId]?.name || f.techniqueId)}</a></span>
           <span class="chip">${esc(f.location)}</span>
           <button class="link small" data-remove="${f.id}">Remove</button>
-        </li>`).join('') : '<li class="muted">No features tagged yet.</li>';
+        </li>`).join('') : '<li class="muted">No techniques tagged yet. Add the first one below.</li>';
     };
     paintFeatures();
 
@@ -268,6 +268,7 @@
       g.features = g.features.filter((f) => f.id !== fid);
       await save();
       paintFeatures();
+      checkProgress();
     };
     $('#add-feature').onsubmit = async (e) => {
       e.preventDefault();
@@ -278,8 +279,9 @@
       await save();
       $('#feat-technique').value = '';
       paintFeatures();
+      checkProgress();
     };
-    $('#status').onchange = (e) => { g.status = e.target.value; save(); };
+    $('#status').onchange = async (e) => { g.status = e.target.value; await save(); checkProgress(); };
     $('#delete').onclick = async () => {
       if (!confirm(`Delete "${g.name}" and its photos? This can't be undone.`)) return;
       await tx(['garments', 'photos'], 'readwrite', (gs, ps) => {
@@ -413,37 +415,135 @@
       });
       // Ask the browser not to clear this site's storage when space runs low
       navigator.storage?.persist?.().catch(() => {});
+      await checkProgress();
       location.hash = `#/garment/${record.id}`;
     };
   }
 
-  /* ---------- Skills list ---------- */
+  /* ---------- Skill progress ---------- */
+
+  // Locked: prerequisites not yet Studied. Ready: all prerequisites Studied or Sewn.
+  // Studied: ticked on the card. Sewn: tagged on a garment with status "Made".
+  const STATE_LABEL = { locked: 'Locked', ready: 'Ready', studied: 'Studied', sewn: 'Sewn' };
+  const PROGRESS_ID = '_progress';
+  // Newly unlocked techniques get a one-time pulse the next time the skill tree is shown.
+  const justUnlocked = new Set();
+
+  async function skillStates() {
+    const [users, garments] = await Promise.all([db.all('cardUser'), db.all('garments')]);
+    const studied = new Set(users.filter((u) => u.studied).map((u) => u.id));
+    const sewn = new Set();
+    garments.filter((g) => g.status === 'Made').forEach((g) => g.features.forEach((f) => sewn.add(f.techniqueId)));
+    const done = (id) => sewn.has(id) || studied.has(id);
+    const st = {};
+    TECHNIQUES.forEach((t) => {
+      st[t.id] = sewn.has(t.id) ? 'sewn' : studied.has(t.id) ? 'studied' : t.prerequisites.every(done) ? 'ready' : 'locked';
+    });
+    return st;
+  }
+
+  // Compare against what was seen last time and celebrate anything new.
+  // Unlocks are remembered, so unticking and re-ticking doesn't celebrate twice.
+  async function checkProgress() {
+    const st = await skillStates();
+    const open = TECHNIQUES.filter((t) => st[t.id] !== 'locked').map((t) => t.id);
+    const anySewn = Object.values(st).includes('sewn');
+    const seen = await db.get('cardUser', PROGRESS_ID);
+    if (!seen) { // first run: set a baseline quietly
+      await db.put('cardUser', { id: PROGRESS_ID, open, sewnEver: anySewn });
+      return st;
+    }
+    const unlocked = TECHNIQUES.filter((t) => st[t.id] === 'ready' && !seen.open.includes(t.id));
+    const firstSewn = !seen.sewnEver && anySewn;
+    if (firstSewn) {
+      const t = TECHNIQUES.find((x) => st[x.id] === 'sewn');
+      celebrate({ big: true, title: 'Your first sewn technique 🎉', text: `${t.name}, on a real garment. That's real garment-making.` });
+    }
+    unlocked.forEach((t) => justUnlocked.add(t.id));
+    if (unlocked.length) {
+      const names = unlocked.map((t) => t.name);
+      const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+      celebrate({ title: 'Unlocked', text: `${list} ${names.length > 1 ? 'are' : 'is'} ready for you. Your groundwork got you here.`, href: `#/technique/${unlocked[0].id}` });
+    }
+    await db.put('cardUser', { id: PROGRESS_ID, open: [...new Set([...seen.open, ...open])], sewnEver: seen.sewnEver || anySewn });
+    return st;
+  }
+
+  function celebrate({ big, title, text, href }) {
+    let box = $('#toasts');
+    if (!box) {
+      document.body.insertAdjacentHTML('beforeend', '<div id="toasts" role="status" aria-live="polite"></div>');
+      box = $('#toasts');
+    }
+    const el = document.createElement('div');
+    el.className = 'toast' + (big ? ' big' : '');
+    el.innerHTML = `${big ? `<div class="burst" aria-hidden="true">${'<i></i>'.repeat(12)}</div>` : ''}
+      <strong>${esc(title)}</strong><p>${esc(text)}</p>
+      <div class="row">${href ? `<a class="small" href="${href}">Take a look</a>` : ''}<button class="link small">Close</button></div>`;
+    const close = () => el.remove();
+    $('button', el).onclick = close;
+    if (href) $('a', el).onclick = close;
+    box.appendChild(el);
+    setTimeout(close, big ? 9000 : 6000);
+  }
+
+  const stateIcon = (state) => ({
+    locked: '<path d="M6 10 V7 a4 4 0 0 1 8 0 V10" class="si-line"/><rect x="4.5" y="10" width="11" height="8" rx="1.5" class="si-fill"/>',
+    ready: '<circle cx="10" cy="10" r="7" class="si-line"/>',
+    studied: '<circle cx="10" cy="10" r="7" class="si-line"/><path d="M10 3 A7 7 0 0 1 10 17 Z" class="si-fill"/>',
+    sewn: '<circle cx="10" cy="10" r="8" class="si-fill"/><path d="M6 10.5 L9 13.5 L14.5 7.5" class="si-check"/>',
+  }[state]);
+  const stateBadge = (state) => `<span class="state state-${state}"><svg viewBox="0 0 20 20" aria-hidden="true">${stateIcon(state)}</svg>${STATE_LABEL[state]}</span>`;
+
+  /* ---------- Skills (skill tree) ---------- */
 
   async function viewSkills() {
-    const garments = await db.all('garments');
+    const [garments, st] = await Promise.all([db.all('garments'), checkProgress()]);
     const uses = {};
     garments.forEach((g) => new Set(g.features.map((f) => f.techniqueId)).forEach((tid) => { uses[tid] = (uses[tid] || 0) + 1; }));
+    const count = (s) => TECHNIQUES.filter((t) => st[t.id] === s).length;
 
-    const row = (t) => `
-      <li>
-        <span class="grow"><a class="${CARDS[t.id] ? 'has-card' : 'muted'}" href="#/technique/${t.id}">${esc(t.name)}</a></span>
-        ${uses[t.id] ? `<span class="chip">${uses[t.id]} garment${uses[t.id] > 1 ? 's' : ''}</span>` : ''}
-        ${CARDS[t.id] ? '' : '<span class="chip">card not written yet</span>'}
-      </li>`;
-    const section = (track, tier) => {
-      const list = TECHNIQUES.filter((t) => t.track === track && t.tier === tier);
-      return list.length ? `<ul class="list tier-list">${list.map(row).join('')}</ul>` : '';
+    const node = (t) => {
+      const s = st[t.id];
+      const needs = s === 'locked' ? t.prerequisites.filter((p) => !['studied', 'sewn'].includes(st[p])).map((p) => TECH[p].name) : [];
+      return `
+      <li><a class="node node-${s}${justUnlocked.has(t.id) ? ' node-pop' : ''}" href="#/technique/${t.id}">
+        ${stateBadge(s)}
+        <span class="node-name">${esc(t.name)}</span>
+        <span class="node-meta">${needs.length ? `Needs: ${esc(needs.join(', '))}` : ''}${uses[t.id] ? `${needs.length ? ' · ' : ''}${uses[t.id]} garment${uses[t.id] > 1 ? 's' : ''}` : ''}${CARDS[t.id] ? '' : `${needs.length || uses[t.id] ? ' · ' : ''}no card yet`}</span>
+      </a></li>`;
     };
+    const tier = (track, n) => {
+      const list = TECHNIQUES.filter((t) => t.track === track && t.tier === n);
+      return list.length ? `<ul class="nodes">${list.map(node).join('')}</ul>` : '';
+    };
+    const total = TECHNIQUES.length;
+    const bar = ['sewn', 'studied', 'ready', 'locked'].map((s) => `<span class="seg seg-${s}" style="flex:${count(s)}"></span>`).join('');
 
     app.innerHTML = `
       <h1>Skills</h1>
-      <p class="muted">Technique cards for tiers 1 and 2 are written. The rest of the vocabulary is listed so garments can be tagged with it; the skill tree and progress tracking come in a later phase.</p>
-      ${Object.entries(TIERS).map(([n, label]) => `<h2>Tier ${n}: ${esc(label)}</h2>${section('construction', +n)}`).join('')}
+      <p class="muted">Tick "I've studied this" on a card to mark it Studied. Tag it on a garment marked Made and it becomes Sewn. Each step opens up the techniques that build on it.</p>
+      <div class="progress-summary">
+        <div class="progress-bar" role="img" aria-label="${count('sewn')} sewn, ${count('studied')} studied, ${count('ready')} ready, ${count('locked')} locked, out of ${total}">${bar}</div>
+        <div class="progress-legend">${['sewn', 'studied', 'ready', 'locked'].map((s) => `${stateBadge(s)} <b>${count(s)}</b>`).join('')}</div>
+      </div>
+      ${Object.entries(TIERS).map(([n, label]) => `<h2>Tier ${n}: ${esc(label)}</h2>${tier('construction', +n)}`).join('')}
       <h2>Pattern-making track</h2>
-      <ul class="list tier-list">${TECHNIQUES.filter((t) => t.track === 'pattern').map(row).join('')}</ul>`;
+      <ul class="nodes">${TECHNIQUES.filter((t) => t.track === 'pattern').map(node).join('')}</ul>`;
+    justUnlocked.clear();
   }
 
   /* ---------- Technique card ---------- */
+
+  const bundledCache = {};
+  function bundledExists(path) {
+    if (!(path in bundledCache)) {
+      bundledCache[path] = location.protocol === 'file:'
+        ? Promise.resolve(true) // can't probe from file://; assume the local copy is there
+        : fetch(path, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
+    }
+    return bundledCache[path];
+  }
 
   async function viewTechnique(id) {
     const t = TECH[id];
@@ -451,10 +551,12 @@
     const card = CARDS[id];
     const user = (await db.get('cardUser', id)) || { id, chapter: '', pdfPage: '', videoUrl: '', notes: '' };
     const garments = (await db.all('garments')).filter((g) => g.features.some((f) => f.techniqueId === id));
+    const state = (await skillStates())[id];
     const bookId = card && card.sources.book;
     const book = card && BOOKS[bookId];
-    // A bundled PDF (BOOKS[id].pdf) wins; otherwise fall back to one the user added.
-    const pdf = card && (book.pdf ? { name: book.pdf, bundled: true } : await db.get('books', bookId));
+    // A bundled PDF (BOOKS[id].pdf) wins when it's actually present (it's gitignored, so the
+    // public site doesn't have it); otherwise fall back to one the user added.
+    const pdf = card && ((book.pdf && await bundledExists(book.pdf)) ? { name: book.pdf, bundled: true } : await db.get('books', bookId));
     const pdfUrl = pdf && (pdf.bundled ? book.pdf : urlFor(pdf.blob));
     const suggested = card && BOOK_PAGES[bookId]?.[id];
     if (!user.pdfPage && suggested) user.pdfPage = String(suggested);
@@ -471,6 +573,10 @@
         <span class="chip">${t.track === 'pattern' ? 'Pattern track · tier ' + t.tier : `Tier ${t.tier}: ${esc(TIERS[t.tier])}`}</span>
         ${t.seenIn ? `<span class="chip">Seen in: ${esc(t.seenIn)}</span>` : ''}
         ${t.unlocks ? `<span class="chip">Unlocks route: ${esc(t.unlocks)}</span>` : ''}
+      </div>
+      <div class="studied-row">
+        ${stateBadge(state)}
+        <label class="studied-toggle"><input type="checkbox" id="studied"${user.studied ? ' checked' : ''}> I've studied this</label>
       </div>
       <p class="small" style="margin-top:10px">Prerequisites: ${t.prerequisites.length
         ? t.prerequisites.map((p) => `<a href="#/technique/${p}">${esc(TECH[p].name)}</a>`).join(', ') : 'none'}</p>
@@ -520,7 +626,7 @@
         <h3>Common mistakes</h3>${list(card.mistakes, 'ul')}`}
         <h3>Fabrics</h3><p>${esc(card.fabrics)}</p>
       </div>` : `
-      <div class="box"><p>This card hasn't been written yet. You can still tag garments with this technique and keep class notes below.</p></div>`}
+      <div class="box"><p>No card for this one yet. You can still tag it on garments, tick it off as studied, and keep class notes below.</p></div>`}
 
       <h2>My class notes</h2>
       <textarea id="user-notes" placeholder="What my instructor said, what the textbook adds, what I'd do differently…">${esc(user.notes)}</textarea>
@@ -534,9 +640,18 @@
         <a class="tile" href="#/garment/${g.id}">
           <div class="pic">${g.thumb ? `<img src="${g.thumb}" alt="">` : 'No photo'}</div>
           <div class="info"><span class="name">${esc(g.name)}</span>${statusChip(g.status)}</div>
-        </a>`).join('')}</div>` : '<p class="muted">None yet. Tag this technique on a garment in the library.</p>'}`;
+        </a>`).join('')}</div>` : '<p class="muted">No garments use this yet. Tag it on one in your library and it\'ll show up here.</p>'}`;
 
     if (lesson) StepCard.mount($('#stepcard'), { title: t.name, steps: lesson.steps, done: lesson.done });
+
+    $('#studied').onchange = async (e) => {
+      const fresh = (await db.get('cardUser', id)) || user;
+      fresh.studied = e.target.checked;
+      user.studied = fresh.studied;
+      await db.put('cardUser', fresh);
+      const st = await checkProgress();
+      $('.studied-row .state').outerHTML = stateBadge(st[id]);
+    };
 
     $('#save-card').onclick = async () => {
       user.notes = $('#user-notes').value;
@@ -558,7 +673,7 @@
         await db.put('books', { id: bookId, name: file.name, blob: file });
         render();
       } catch (err) {
-        alert(`Could not store the PDF: ${err.message || err}`);
+        alert(`Couldn't store that PDF: ${err.message || err}. Check there's space on this device and try again.`);
       }
     };
     if (pdf) {
@@ -616,10 +731,11 @@
       });
       render();
     } catch (err) {
-      alert(`Import failed: ${err.message}`);
+      alert(`That file didn't import: ${err.message}. Check it's a Fashion Study backup and try again.`);
     }
   }
 
   DG.install();
+  checkProgress().catch(console.error); // sets the baseline on first run, catches up otherwise
   render();
 })();
