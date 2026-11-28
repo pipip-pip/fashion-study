@@ -44,8 +44,9 @@ const DG = (() => {
   /* ---------- Fabric ---------- */
 
   // A flat piece of fabric. side: 'right' (hatched) | 'wrong' (plain) | 'interfacing' (dotted).
-  const fabric = (d, side = 'right', { hi, extra = '' } = {}) =>
-    `<path class="${cls('dg-fab', 'dg-' + side, hi && 'dg-hi-edge')}" d="${d}" ${extra}/>`;
+  // flap: a folded layer lying on top (adds a soft shadow so it reads as raised).
+  const fabric = (d, side = 'right', { hi, flap, extra = '' } = {}) =>
+    `<path class="${cls('dg-fab', 'dg-' + side, hi && 'dg-hi-edge', flap && 'dg-flap')}" d="${d}" ${extra}/>`;
   const rect = (x, y, w, h) => `M${x} ${y} H${x + w} V${y + h} H${x} Z`;
 
   // A layer seen in cross-section: two bands, one per face. top: which face is on top.
@@ -110,8 +111,12 @@ const DG = (() => {
   // bad: marks a mistake (used only inside the Mistake panel).
   function callout(x, y, tx, ty, text, { anchor, hi, bad } = {}) {
     const a = anchor || (tx < x ? 'end' : 'start');
-    const ly = ty - 4;
-    return `<path class="dg-leader" d="M${x} ${y} L${tx + (a === 'end' ? 3 : -3)} ${ly}"/>${dot(x, y, { hi, bad })}${label(tx, ty, text, { anchor: a, hi })}`;
+    // Leader ends at the side of the text nearest the dot (width estimated at 6.6 per character).
+    const w = String(text).length * 6.6;
+    const [l, r] = a === 'end' ? [tx - w, tx] : a === 'middle' ? [tx - w / 2, tx + w / 2] : [tx, tx + w];
+    const lx = a === 'middle' ? tx : x <= l ? l - 3 : x >= r ? r + 3 : tx;
+    const ly = a === 'middle' || (x > l && x < r) ? (y < ty ? ty - 12 : ty + 4) : ty - 4;
+    return `<path class="dg-leader" d="M${x} ${y} L${lx} ${ly}"/>${dot(x, y, { hi, bad })}${label(tx, ty, text, { anchor: a, hi })}`;
   }
   // Measurement: thin line with end ticks and a value.
   function measure(x1, y1, x2, y2, text, { above = true } = {}) {

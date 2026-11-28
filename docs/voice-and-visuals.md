@@ -119,6 +119,10 @@ Diagrams use only CSS variables, so they follow the light/dark theme automatical
 | **Wrong side** of fabric | `--dg-wrong` fill, **plain**, no hatch |
 | Interfacing | Light fill + **dot pattern** |
 | Cut line / raw edge | **Solid** line, 1.5 |
+| Tacking (temporary stitches) | **Long dashes** (14 on, 8 off) |
+| Zigzag, overlock, hand stitches | The actual thread path, thin solid line |
+| Selvedge | Solid edge with a **thick dotted** band |
+| Pattern piece (paper) | Pale fill, **dotted outline** |
 | Stitching line | **Dashed** line (6 on, 4 off), 2 |
 | Fold line | **Dot-dash** line |
 | Grainline | **Double-headed arrow** with a short "GRAIN" label |
@@ -177,4 +181,4 @@ Celebrations:
 
 Anything that looked technically questionable during a rewrite is listed here for the owner to decide. It is not silently changed.
 
-- _(none yet)_
+- **Set-in sleeve, ease-stitch position.** The textbook (Ch 14, p. 378) says to ease-stitch "slightly inside the seamline (not outside!)". That can be read as "in the seam allowance" or "on the garment side of the seamline". The card currently says and draws it *in the seam allowance, just beside the seamline*. Please confirm with your instructor or the book's figure 14.5b.

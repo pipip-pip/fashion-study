@@ -136,123 +136,50 @@ const sources = (topic, book = 'pstd') => ({
 
 const CARDS = {
   'grainline': {
-    what: 'Grain is the direction of the yarns in a woven fabric. The lengthwise grain (warp) runs parallel to the selvedge and is the most stable; the crosswise grain (weft) runs selvedge to selvedge and gives slightly; the true bias sits at 45° and stretches the most. The grainline arrow on a pattern piece tells you how to place it against those yarns.',
-    why: 'A garment cut on grain hangs straight and behaves the same on both sides of the body. Cut off grain, side seams twist, hems dip and no amount of pressing fixes it. Accurate cutting and marking is also what makes every later step line up: notches match, darts land where they were drafted.',
-    steps: [
-      'Straighten the fabric: tear or pull a thread across the cut end, then fold selvedge to selvedge and check it lies flat without diagonal ripples.',
-      'Lay out all pieces before cutting. Measure from each end of the grainline arrow to the selvedge; both distances must be equal.',
-      'Respect "place on fold" edges, nap or one-way prints (all pieces facing the same direction) and pattern matching.',
-      'Pin or weight inside the seam allowance and cut with long, smooth strokes, keeping the fabric flat on the table.',
-      'Transfer every marking before unpinning: snip notches (about 3 mm into the allowance), and mark dart points and placement lines with chalk, tailor\'s tacks or tracing paper.',
-    ],
-    mistakes: [
-      'Eyeballing the grainline instead of measuring both ends.',
-      'Lifting the fabric off the table while cutting, which distorts the edge.',
-      'Forgetting to flip a pattern piece when cutting single-layer, ending up with two left sides.',
-      'Skipping notches and marks "to save time", then guessing at the machine.',
-    ],
-    fabrics: 'Stable wovens (calico, poplin) are forgiving. Slippery or loosely woven fabrics (chiffon, satin, viscose) shift off grain easily, so cut them in a single layer, often on paper. Knits have no true grain but have a direction of greatest stretch that must go around the body.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'Grain is the direction of the yarns in a woven fabric. The lengthwise grain (warp) runs parallel to the selvedge and is the most stable. The crosswise grain (weft) runs selvedge to selvedge and gives slightly. The true bias sits at 45° and stretches the most. The grainline arrow on a pattern piece tells you how to place it against those yarns.',
+    why: 'Cut on grain, and your garment hangs straight and behaves the same on both sides of the body. Cut off grain, and side seams twist, hems dip, and no amount of pressing fixes it. Accurate cutting and marking is also what makes every later step line up: notches match, darts land where they were drafted.',
+    fabrics: 'Stable wovens like calico and poplin are forgiving. Slippery or loosely woven fabrics (chiffon, satin, viscose) shift off grain easily, so cut them in a single layer, often on paper. Knits have no true grain, but their direction of greatest stretch must go around the body.',
     sources: sources('grainline cutting fabric'),
   },
 
   'plain-seam': {
-    what: 'The basic seam: two pieces placed right sides together and joined with a line of straight stitching a set distance from the raw edge. That distance is the seam allowance. Industry allowances vary by position, commonly 1 cm on most seams and 6 mm on enclosed edges such as collars and facings; home patterns usually use 1.5 cm throughout.',
-    why: 'Almost every other seam is a plain seam plus a finish or a fold, so consistent allowance and stitch quality here decide the fit and look of the whole garment. A seam sewn 2 mm too wide on eight panels takes over 3 cm out of the garment.',
-    steps: [
-      'Match raw edges and notches, right sides together. Pin at right angles to the edge or hold without pins on stable fabric.',
-      'Check stitch length (about 2.5 mm for medium wovens) and test tension on a scrap of the same fabric, two layers.',
-      'Line the raw edge up with the correct guide on the needle plate and watch the guide, not the needle.',
-      'Backstitch a few stitches at the start and end, or tie off threads on fine fabric.',
-      'Press the seam flat as sewn to set the stitches, then press it open (or to one side, as the design needs).',
-    ],
-    mistakes: [
-      'Watching the needle so the allowance wanders.',
-      'Pulling or pushing the fabric instead of letting the feed dogs move it, which stretches one layer.',
-      'Using the wrong allowance for the pattern (1.5 cm on a pattern drafted with 1 cm).',
-      'Not testing stitch length and tension on a scrap first.',
-    ],
-    fabrics: 'Suits every woven. Match the needle to the fabric: fine (60–70) for lightweight, 80–90 for medium, 100+ for denim and canvas. Knits need a stretch stitch or overlocker instead, or the seam will pop.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'The basic seam. Two pieces go right sides together and are joined with a line of straight stitching a set distance from the raw edge. That distance is the seam allowance. Industry allowances vary by position: commonly 1 cm on most seams and 6 mm on enclosed edges such as collars and facings. Home patterns usually use 1.5 cm throughout.',
+    why: 'Almost every other seam is a plain seam plus a finish or a fold. So a consistent allowance and good stitches here decide the fit and look of the whole garment. Sew 2 mm too wide on eight panels and you\'ve taken over 3 cm out of the garment.',
+    fabrics: 'Suits every woven. Match the needle to the fabric: fine (60–70) for lightweight, 80–90 for medium, 100+ for denim and canvas. Knits need a stretch stitch or an overlocker instead, or the seam will pop.',
     sources: sources('plain seam seam allowance'),
   },
 
   'pressing': {
-    what: 'Pressing is lifting the iron and setting it down with heat, steam and pressure to shape and set the fabric. It is different from ironing, which slides the iron back and forth to remove creases. In construction, each seam is pressed before it is crossed by another.',
-    why: 'Pressing as you sew is the difference between "homemade" and professional. It melds stitches into the fabric, makes seams lie flat, shapes darts and curves to fit the body, and makes every following step more accurate.',
-    steps: [
-      'Test heat and steam on a scrap first, including any interfacing.',
-      'Press the seam flat as it was sewn to set the stitches.',
-      'Open the seam with your fingers or the tip of the iron, then press it open or to one side from the wrong side.',
-      'Press shaped areas over a shaped surface: darts and curved seams over a tailor\'s ham, sleeve seams over a seam roll or sleeve board.',
-      'Use a press cloth on the right side, and let the piece cool flat before moving it so the shape sets.',
-    ],
-    mistakes: [
-      'Sliding the iron, which stretches bias and curved edges.',
-      'Sewing across an unpressed seam; it can never be pressed properly afterwards.',
-      'Pressing over pins or tacking, leaving marks.',
-      'Too much heat on synthetics or pressing wool on the right side without a cloth, causing shine.',
-    ],
-    fabrics: 'Cotton and linen take high heat and steam. Wool wants steam, a cloth and a clapper. Silk needs a lower, mostly dry iron and can water-spot. Synthetics need low heat. Velvet and corduroy are pressed face down on a needle board or a spare piece of the same fabric so the pile is not crushed.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'Pressing means lifting the iron and setting it down, using heat, steam and pressure to shape and set the fabric. It\'s different from ironing, which slides the iron back and forth to remove creases. In construction, you press each seam before another seam crosses it.',
+    why: 'Pressing as you sew is the difference between "homemade" and professional. It melds the stitches into the fabric, makes seams lie flat, shapes darts and curves to fit the body, and makes every next step more accurate.',
+    fabrics: 'Cotton and linen take high heat and steam. Wool wants steam, a cloth and a clapper. Silk needs a lower, mostly dry iron and can water-spot. Synthetics need low heat. Press velvet and corduroy face down on a needle board, or on a spare piece of the same fabric, so the pile isn\'t crushed.',
     sources: sources('pressing techniques sewing'),
   },
 
   'seam-finishes': {
-    what: 'A seam finish is a treatment applied to the raw edge of a seam allowance to stop it fraying and to make the inside of the garment tidy. The three basics are pinked (cut with zigzag shears), zigzagged (machine stitch over the edge) and overlocked (a three- or four-thread overlocker trims and wraps the edge in one pass).',
-    why: 'Unfinished edges fray in wear and washing until the seam fails. The finish is also a quality signal: opening a garment and reading its seam finishes is one of the fastest ways to judge how it was made and at what price point.',
-    steps: [
-      'Sew and press the plain seam first.',
-      'Decide whether the allowances are finished separately (seam pressed open) or together (seam pressed to one side; quicker, common in casualwear).',
-      'Pinked: trim the edge with pinking shears; add a line of straight stitching 6 mm from the edge on fabrics that fray more.',
-      'Zigzag: stitch so the right swing of the needle falls just off the raw edge. Test width and length on a scrap so the edge doesn\'t tunnel.',
-      'Overlocked: feed the edge along the knife, trimming only a sliver. Secure the thread tails at the ends.',
-      'Press again after finishing.',
-    ],
-    mistakes: [
-      'Zigzagging a single thin layer with too wide a stitch, which rolls the edge into a ridge.',
-      'Letting the overlocker knife cut into the seam allowance or the garment.',
-      'Using a bulky finish on a fine fabric so it shows through on the right side.',
-      'Finishing after the seam has been crossed by another, making it awkward to reach.',
-    ],
-    fabrics: 'Pinking only suits firmly woven fabrics that barely fray, and lined garments. Zigzag works on most light to medium wovens. Overlocking is the industry default for casualwear and for knits. For sheer or unlined garments, use an enclosed seam instead (French, flat-felled, Hong Kong).',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'A seam finish treats the raw edge of a seam allowance so it doesn\'t fray and the inside looks tidy. The three basics: pinked (cut with zigzag shears), zigzagged (a machine stitch over the edge) and overlocked (a three- or four-thread overlocker trims and wraps the edge in one pass).',
+    why: 'Unfinished edges fray in wear and washing until the seam fails. The finish is also a quality signal. Open up any garment and read its seam finishes: it\'s one of the fastest ways to judge how it was made and at what price point.',
+    fabrics: 'Pinking only suits firmly woven fabrics that barely fray, and lined garments. Zigzag works on most light to medium wovens. Overlocking is the industry default for casualwear and knits. Sheer or unlined? Use an enclosed seam instead (French, flat-felled, Hong Kong).',
     sources: sources('seam finishes'),
   },
 
   'hand-stitches': {
-    what: 'A small set of hand stitches covers most construction needs. Tacking (basting) is a long temporary running stitch that holds layers for fitting or machine sewing. The slip stitch joins a folded edge to another layer invisibly, with the thread travelling inside the fold. The catch stitch (herringbone) is a crossed stitch worked left to right that holds a hem or interfacing with a little give.',
-    why: 'Hand stitches give control the machine can\'t: invisible hems, linings attached without a visible line, layers held exactly while fitting. They are standard in tailoring and couture and a quiet marker of quality in ready-to-wear.',
-    steps: [
-      'Use a single thread no longer than your forearm and a fine needle; start with a knot or a couple of small backstitches hidden in the allowance.',
-      'Tacking: even running stitches about 1 cm long, sewn just inside the seam line so they can be pulled out later.',
-      'Slip stitch: bring the needle out of the fold, pick up one or two threads of the garment directly opposite, then slide the needle 5–6 mm along inside the fold and repeat.',
-      'Catch stitch: working left to right with the needle pointing left, take a tiny stitch in the garment, then a tiny stitch in the hem further right, so the threads cross.',
-      'Keep the tension relaxed and finish with two small stitches on the spot inside the allowance.',
-    ],
-    mistakes: [
-      'Pulling stitches tight, which dimples the right side.',
-      'Picking up too much of the garment fabric so the stitch shows.',
-      'Thread too long (it tangles and wears thin) or doubled where a single thread is neater.',
-      'Leaving tacking in before pressing, which marks the fabric.',
-    ],
-    fabrics: 'Any, but they matter most where machine stitching would show or mark: wool suiting, silk, velvet, linings. The catch stitch suits knits and bias hems because it stretches. Use silk thread for tacking fine fabrics as it leaves no press marks.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'A small set of hand stitches covers most construction needs. Tacking (basting) is a long, temporary running stitch that holds layers for fitting or machine sewing. The slip stitch joins a folded edge to another layer invisibly, with the thread travelling inside the fold. The catch stitch (herringbone) is a crossed stitch worked left to right that holds a hem or interfacing with a little give.',
+    why: 'Hand stitches give you control the machine can\'t: invisible hems, linings attached with no visible line, layers held exactly while you fit. They\'re standard in tailoring and couture, and a quiet marker of quality in ready-to-wear.',
+    fabrics: 'Any fabric, but they matter most where machine stitching would show or mark: wool suiting, silk, velvet, linings. The catch stitch suits knits and bias hems because it stretches. Tack fine fabrics with silk thread, which leaves no press marks.',
     sources: sources('hand stitches slip stitch catch stitch'),
   },
 
   'hems': {
-    what: 'A hem finishes the lower edge of a garment or sleeve by turning the raw edge to the inside. A double-fold hem turns the edge twice and is machine-stitched, so the stitching shows on the right side. A blind hem turns up a deeper allowance with a finished raw edge and attaches it by hand or with a blind-hem machine stitch, so almost nothing shows.',
-    why: 'The hem sets the final length and affects how the garment hangs: a deeper hem adds weight and helps a skirt or trouser fall cleanly. The type of hem is a design decision that signals casual (topstitched) or tailored (invisible).',
-    steps: [
-      'Let bias-cut or circular garments hang for 24 hours first, then level the hem from the floor up.',
-      'Mark the finished hemline and trim the allowance to an even depth: roughly 1–2 cm for curved hems, 3–5 cm for straight skirts and trousers.',
-      'Double-fold: press up the full allowance, tuck the raw edge in to the crease, press again, then edgestitch close to the inner fold.',
-      'Blind hem: finish the raw edge (overlock or tape), press up the hem, then fold the hem edge back a few millimetres and catch-stitch or slip-stitch between the layers, picking up one thread of the garment.',
-      'Press from the wrong side, avoiding a hard ridge at the top of the hem.',
-    ],
-    mistakes: [
-      'Hemming before the garment has been tried on and levelled.',
-      'Too deep a hem on a curve, which ripples because the edge is longer than the place it folds up to (ease it in or make it narrower).',
-      'Stitches pulled tight on a blind hem, showing as a row of dimples.',
-      'Pressing the hem edge hard from the right side and leaving an imprint.',
-    ],
-    fabrics: 'Double-fold machine hems suit shirts, casual wovens and denim. Blind hems suit wool, suiting and dress-weight fabrics. Sheers want a narrow rolled or baby hem. Knits are hemmed with a twin needle or coverstitch so the hem stretches.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'A hem finishes the lower edge of a garment or sleeve by turning the raw edge to the inside. A double-fold hem turns the edge twice and is machine-stitched, so the stitching shows on the right side. A blind hem turns up a deeper allowance with a finished raw edge, attached by hand or with a blind-hem machine stitch, so almost nothing shows.',
+    why: 'The hem sets the final length and changes how the garment hangs: a deeper hem adds weight and helps a skirt or trouser fall cleanly. The type of hem is a design decision too. Topstitched reads casual, invisible reads tailored.',
+    fabrics: 'Double-fold machine hems suit shirts, casual wovens and denim. Blind hems suit wool, suiting and dress-weight fabrics. Sheers want a narrow rolled or baby hem. Hem knits with a twin needle or coverstitch so the hem stretches.',
     sources: sources('hems double fold blind hem'),
   },
 
@@ -266,43 +193,18 @@ const CARDS = {
 
 
   'flat-felled-seam': {
-    what: 'A strong enclosed seam in which one allowance is trimmed, the other is folded around it, and the whole thing is stitched down flat, leaving two parallel rows of stitching on one side. It is the seam on the inside leg of jeans and the side seams of traditional shirts.',
-    why: 'It is very hard-wearing, lies completely flat, and has no raw edges on either side, so it suits unlined, hard-worn garments and reversible pieces. The visible stitching is also a design feature.',
-    steps: [
-      'Decide which side the fell will show on. For the fold to sit on the outside (jeans style), sew a plain seam wrong sides together; for the inside (shirt style), right sides together.',
-      'Press both allowances to one side.',
-      'Trim the under allowance to about half its width (around 5–6 mm).',
-      'Fold the wider allowance over the trimmed one, tucking its raw edge under, and press.',
-      'Edgestitch close to the fold through all layers, keeping the row parallel to the first seam.',
-    ],
-    mistakes: [
-      'Felling in the wrong direction so left and right sides of the garment don\'t mirror each other.',
-      'Uneven trimming, giving a wavy second row of stitching.',
-      'Skipping the press before the final stitch so the fold twists.',
-      'Attempting it on a strongly curved seam (such as an armhole) without reducing the allowance first.',
-    ],
-    fabrics: 'Denim, drill, twill, shirting, canvas. Avoid on bulky fabrics (too many layers) and very fine or stretchy ones.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'A strong enclosed seam. One allowance is trimmed, the other folds around it, and the whole thing is stitched down flat, leaving two parallel rows of stitching on one side. It\'s the seam on the inside leg of jeans and the side seams of traditional shirts.',
+    why: 'It\'s very hard-wearing, lies completely flat, and has no raw edges on either side. That makes it perfect for unlined, hard-worn garments and reversible pieces. The visible stitching doubles as a design feature.',
+    fabrics: 'Denim, drill, twill, shirting, canvas. Skip it on bulky fabrics (too many layers) and on very fine or stretchy ones.',
     sources: sources('flat felled seam'),
   },
 
   'hong-kong-seam': {
-    what: 'A seam finish in which each raw allowance of a plain seam is wrapped in a narrow bias strip. The strip is sewn to the allowance, wrapped over the raw edge to the underside, and held by stitching in the ditch; the strip\'s own raw edge stays flat underneath where it is not seen.',
-    why: 'It gives a beautiful inside to unlined jackets, coats and skirts, where the seam allowances are on show. It adds less bulk than a full bound seam and is a signature of high-end and couture workrooms.',
-    steps: [
-      'Cut bias strips about 3 cm wide from a lightweight fabric (lining, silk habotai, cotton lawn).',
-      'Sew the plain seam and press it open.',
-      'Lay a strip on one allowance, right sides together, raw edges level, and stitch 6 mm from the edge without stretching the strip.',
-      'Press the strip away from the allowance, wrap it over the raw edge to the underside, and press.',
-      'From the top, stitch in the ditch (the groove of the first seam) to catch the strip underneath. Trim any excess strip on the underside.',
-      'Repeat on the other allowance, then press the seam open again.',
-    ],
-    mistakes: [
-      'Cutting the strips on the straight grain; they won\'t wrap smoothly, especially on curves.',
-      'Stretching the bias strip as it is sewn, which makes the allowance ripple.',
-      'Choosing a binding fabric that is too heavy, adding a ridge that shows on the right side.',
-      'Catching the garment itself while stitching in the ditch.',
-    ],
-    fabrics: 'Medium to heavy fabrics in unlined garments: wool, linen, heavy cotton, denim, brocade. Bind with something thin and smooth. Not for sheers (use a French seam) or lightweight drapey fabrics.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'A seam finish where each raw allowance of a plain seam is wrapped in a narrow bias strip. The strip is sewn to the allowance, wrapped over the raw edge to the underside, and held by stitching in the ditch. The strip\'s own raw edge stays flat underneath, out of sight.',
+    why: 'It gives a beautiful inside to unlined jackets, coats and skirts, where the seam allowances are on show. It adds less bulk than a full bound seam, and it\'s a signature of high-end and couture workrooms.',
+    fabrics: 'Medium to heavy fabrics in unlined garments: wool, linen, heavy cotton, denim, brocade. Bind with something thin and smooth. Not for sheers (use a French seam) or lightweight, drapey fabrics.',
     sources: sources('hong kong seam finish'),
   },
 
@@ -325,105 +227,42 @@ const CARDS = {
 
 
   'curved-seams': {
-    what: 'A curved seam joins edges that are not straight: either two matching curves (a neckline to its facing) or an inward curve to an outward curve (a princess seam). Because the seam allowance edge is a different length from the stitching line, the allowance has to be clipped (small snips on inward curves so it can spread) or notched (small wedges cut out of outward curves so it can overlap) before it will lie flat.',
-    why: 'Curves are what make garments follow the body: necklines, armholes, princess seams, collars. Handling them correctly keeps the curve smooth and the same length it was drafted, with no puckers or pulled edges.',
-    steps: [
-      'Staystitch single curved edges just inside the seam line straight after cutting so they don\'t stretch.',
-      'To join opposing curves, match notches first, pin frequently, and sew with the inward (concave) curve on top; clip it up to the staystitching where needed so it can spread to fit.',
-      'Shorten the stitch length slightly on tight curves and stitch slowly, pivoting with the needle down if necessary.',
-      'After stitching, clip inward-curved allowances and notch outward-curved allowances, stopping about 2 mm short of the stitching. Stagger the clips on each layer.',
-      'Grade (trim layers to different widths) on enclosed seams, then press over a ham.',
-    ],
-    mistakes: [
-      'Skipping staystitching, so the neckline or armhole grows before it is sewn.',
-      'Clipping through the stitching.',
-      'Too few clips, giving a seam that looks angular rather than curved once turned.',
-      'Stretching one layer to make the edges match instead of matching the seam lines.',
-    ],
-    fabrics: 'Any, but loosely woven and bias-prone fabrics need staystitching most. On fabrics that fray badly, clip less and trim the allowance narrower instead.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'A curved seam joins edges that aren\'t straight: either two matching curves (a neckline to its facing) or an inward curve to an outward curve (a princess seam). The edge of the allowance is a different length from the stitching line, so the allowance must be clipped (small snips on inward curves, so it can spread) or notched (small wedges cut from outward curves, so it can overlap) before it lies flat.',
+    why: 'Curves are what make garments follow the body: necklines, armholes, princess seams, collars. Handle them well and the curve stays smooth and the length it was drafted, with no puckers or pulled edges.',
+    fabrics: 'Any fabric, but loosely woven and bias-prone fabrics need staystitching most. Fabric frays badly? Clip less and trim the allowance narrower instead.',
     sources: sources('curved seams clipping notching'),
   },
 
   'gathers': {
-    what: 'Gathering draws a longer edge up into small, soft folds so it can be joined to a shorter one, adding visible fullness (a gathered skirt into a waistband, a puff sleeve head). Easing uses the same idea with much less difference in length, so the extra is absorbed without any visible folds (a set-in sleeve cap into an armhole).',
-    why: 'Gathers add volume and movement as a design feature. Ease builds invisible shape and room, and it is what lets a flat sleeve fit over the curve of the shoulder.',
-    steps: [
-      'Lengthen the stitch (4–5 mm) and loosen the top tension slightly.',
-      'Sew two parallel rows within the seam allowance, about 6 mm apart, one either side of the seam line or both just inside it. Leave long thread tails and don\'t backstitch.',
-      'Divide both edges into quarters and match the marks, right sides together.',
-      'Pull the bobbin threads from both ends, sliding the fabric along, until the edge fits; wind the tails round a pin in a figure of eight to hold.',
-      'Distribute the fullness evenly, pin closely, and stitch on the seam line with the gathered side up, keeping the folds perpendicular to the seam.',
-      'Remove any gathering thread that shows, and press the seam allowance only, never flattening the gathers themselves.',
-    ],
-    mistakes: [
-      'Only one row of gathering stitches, which gives uneven folds that twist.',
-      'Pulling the top thread instead of the bobbin thread, or snapping a thread halfway.',
-      'Fullness bunched in some sections and sparse in others because the edges weren\'t divided and matched.',
-      'Pressing over the gathers and flattening them into creases.',
-    ],
-    fabrics: 'Light to medium fabrics gather best: lawn, voile, challis, crepe, soft silks. A common ratio is 1.5 to 3 times the finished length, more for finer fabrics. Heavy or stiff fabrics gather bulkily, so use pleats instead.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'Gathering draws a longer edge up into small, soft folds so it can join a shorter one, adding visible fullness: a gathered skirt into a waistband, a puff sleeve head. Easing uses the same idea with much less difference in length, so the extra disappears with no visible folds, like a set-in sleeve cap into an armhole.',
+    why: 'Gathers add volume and movement as a design feature. Ease builds invisible shape and room. It\'s what lets a flat sleeve fit over the curve of the shoulder.',
+    fabrics: 'Light to medium fabrics gather best: lawn, voile, challis, crepe, soft silks. A common ratio is 1.5 to 3 times the finished length, more for finer fabrics. Heavy or stiff fabrics gather bulkily, so use pleats there instead.',
     sources: sources('gathering fabric easing'),
   },
 
   'pleats-tucks': {
-    what: 'A pleat is a fold of fabric held at one end (and sometimes pressed along its length) that releases fullness in a controlled, structured way. Common types are knife pleats (all folded one way), box pleats (two folds turned away from each other) and inverted pleats (two folds meeting). A tuck is a fold stitched along part or all of its length, either decorative (pin tucks) or to release fullness at a set point (release tucks).',
-    why: 'Pleats add room for movement while keeping a clean, tailored line: think trouser fronts, shirt backs under a yoke, pleated skirts. Tucks add texture and subtle shaping. Both are more structured alternatives to gathers.',
-    steps: [
-      'Mark every fold line and placement line accurately, on the right side for pleats pressed outward (use chalk or thread tracing that will come out).',
-      'Fold each pleat along its fold line and bring it to its placement line, following the arrows on the pattern; pin.',
-      'Check that pleat depth is even and that folds follow the straight grain where intended.',
-      'Tack across the top within the seam allowance to hold the pleats. Tack down the length too if they will be pressed.',
-      'Press (for crisp pleats, with a cloth and steam; for soft pleats, only at the top). Stitch part-way down or edgestitch the folds if the design calls for it.',
-      'Attach the waistband, yoke or cuff, then remove the tacking.',
-    ],
-    mistakes: [
-      'Folding pleats in the wrong direction (front trouser pleats and skirt pleats have conventions; follow the pattern).',
-      'Marking inaccurately so the pleated edge no longer fits the waistband.',
-      'Cutting off grain, so pleats twist and won\'t hang straight.',
-      'Hemming after pleating instead of before on sharply pressed pleats, which makes a bulky, uneven hem.',
-    ],
-    fabrics: 'Crisp fabrics that hold a crease: wool suiting, cotton shirting, linen, polyester (which can be permanently heat-set). Soft, drapey fabrics give unpressed pleats that fall like folds. Very thick fabrics become bulky where pleats overlap.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'A pleat is a fold of fabric held at one end (and sometimes pressed along its length) that releases fullness in a controlled, structured way. Common types: knife pleats (all folded one way), box pleats (two folds turned away from each other) and inverted pleats (two folds meeting). A tuck is a fold stitched along part or all of its length, either decorative (pin tucks) or to release fullness at a set point (release tucks).',
+    why: 'Pleats add room to move while keeping a clean, tailored line. Think trouser fronts, shirt backs under a yoke, pleated skirts. Tucks add texture and subtle shaping. Both are more structured alternatives to gathers.',
+    fabrics: 'Crisp fabrics that hold a crease: wool suiting, cotton shirting, linen, polyester (which can be permanently heat-set). Soft, drapey fabrics give unpressed pleats that fall like folds. Very thick fabrics get bulky where pleats overlap.',
     sources: sources('pleats and tucks'),
   },
 
   'interfacing': {
-    what: 'Interfacing is an extra layer applied to the wrong side of parts of a garment to add body, stability and strength. Fusible interfacing has a heat-activated adhesive and is bonded with an iron or press; sew-in interfacing is tacked or stitched in place. It comes woven, non-woven and knitted, in many weights.',
-    why: 'It supports the areas that take strain or must hold a shape: collars, cuffs, waistbands, facings, button and buttonhole areas, pocket openings, hems of tailored jackets. Without it those areas stretch, collapse or wrinkle.',
-    steps: [
-      'Choose an interfacing slightly lighter than the fabric, with a similar structure (woven for wovens, knit for knits). Always fuse a test piece and check the handle and the right side.',
-      'Cut it on the same grain as the garment piece. To reduce bulk, cut fusible interfacing without seam allowances or trim them after fusing, if the fabric allows.',
-      'Place the adhesive (rough or shiny) side against the wrong side of the fabric, and cover with a press cloth.',
-      'Press, don\'t iron: hold the iron in place with firm pressure for 10–15 seconds, lift, overlap and repeat. Follow the heat and steam the manufacturer specifies.',
-      'Let the piece cool completely flat before moving it.',
-    ],
-    mistakes: [
-      'Interfacing that is too heavy, making the area board-like.',
-      'Sliding the iron and shifting or stretching the layers.',
-      'Not enough heat, time or pressure, so it bubbles or peels after washing.',
-      'Fusing with the adhesive side up and gluing it to the iron.',
-      'Not pre-shrinking fabric (and some interfacings), so the layers shrink differently later.',
-    ],
-    fabrics: 'Most wovens take fusibles well. Use sew-in (often silk organza) for fabrics that can\'t take heat or would show glue: velvet, sequins, some sheers and textured fabrics. Use knit or stretch interfacing on knits so the area can still give where it needs to.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'Interfacing is an extra layer on the wrong side of parts of a garment, adding body, stability and strength. Fusible interfacing has a heat-activated adhesive and is bonded with an iron or press. Sew-in interfacing is tacked or stitched in place. It comes woven, non-woven and knitted, in many weights.',
+    why: 'It supports the areas that take strain or need to hold a shape: collars, cuffs, waistbands, facings, button and buttonhole areas, pocket openings, hems of tailored jackets. Without it, those areas stretch, collapse or wrinkle.',
+    fabrics: 'Most wovens take fusibles well. Use sew-in (often silk organza) on fabrics that can\'t take heat or would show glue: velvet, sequins, some sheers and textured fabrics. On knits, use knit or stretch interfacing so the area can still give where it needs to.',
     sources: sources('interfacing fusible sew-in'),
   },
 
   'bias-binding': {
-    what: 'Bias binding is a strip of fabric cut on the true bias (45° to the selvedge), which lets it stretch and curve. It is used to enclose a raw edge so the binding shows as a narrow band, or turned fully to the inside as a bias facing so nothing shows on the outside.',
-    why: 'It gives a neat, lightweight finish on curved edges such as necklines and armholes without the bulk of a separate facing. It can be a contrast design detail, and it is the basis of Hong Kong seams and other bound finishes.',
-    steps: [
-      'Cut strips on the true bias, four times the finished width plus a little for the turn of cloth. Join strips with diagonal seams on the straight grain and press them open.',
-      'Staystitch the garment edge. For a bound edge, trim off the seam allowance first, since the binding wraps the raw edge rather than turning it.',
-      'Sew the binding to the edge right sides together. Stretch it very slightly on inward curves (necklines, armholes) and ease it on outward curves.',
-      'Press the binding up and over the edge to the inside, turning its raw edge under.',
-      'Finish by stitching in the ditch from the right side, edgestitching, or slip-stitching by hand on the inside.',
-    ],
-    mistakes: [
-      'Cutting strips off the true bias, so they twist and ripple.',
-      'Stretching the binding too much, which makes the neckline pull in and cup.',
-      'Leaving the full seam allowance on a bound edge, making the neckline tighter and higher than drafted.',
-      'Uneven width because the wrap wasn\'t pressed before the final stitching.',
-    ],
-    fabrics: 'Make binding from light, stable but pliable fabrics: lawn, voile, silk, fine shirting, or the garment fabric itself if it is light enough. Avoid thick or stiff fabrics, which won\'t curve or fold cleanly.',
+    // Steps and mistakes are visual: see LESSONS in lessons-more.js.
+    what: 'Bias binding is a strip of fabric cut on the true bias (45° to the selvedge), which lets it stretch and curve. Use it to enclose a raw edge so it shows as a narrow band, or turn it fully to the inside as a bias facing so nothing shows on the outside.',
+    why: 'It gives a neat, lightweight finish on curved edges like necklines and armholes, without the bulk of a separate facing. It can be a contrast design detail, and it\'s the basis of Hong Kong seams and other bound finishes.',
+    fabrics: 'Make binding from light, stable but pliable fabrics: lawn, voile, silk, fine shirting, or the garment fabric itself if it\'s light enough. Avoid thick or stiff fabrics, which won\'t curve or fold cleanly.',
     sources: sources('bias binding neckline'),
   },
 };
