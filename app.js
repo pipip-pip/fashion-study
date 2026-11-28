@@ -24,7 +24,7 @@
   /* ---------- Storage ---------- */
 
   const dbReady = new Promise((resolve, reject) => {
-    const req = indexedDB.open('fashion-study', 2);
+    const req = indexedDB.open('fashion-study', 4);
     req.onupgradeneeded = (e) => {
       const d = req.result;
       if (e.oldVersion < 1) {
@@ -34,6 +34,10 @@
       }
       // Textbook PDFs, keyed by BOOKS id. Kept out of backups (they're large).
       if (e.oldVersion < 2) d.createObjectStore('books', { keyPath: 'id' });
+      // Casual "what should I make" chats with reference photos.
+      if (e.oldVersion < 3) d.createObjectStore('ideas', { keyPath: 'id' });
+      // Saved links, pictures and videos to try later (separate from ideas).
+      if (e.oldVersion < 4) d.createObjectStore('inspo', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -100,6 +104,10 @@
     [/^\/garment\/([^/]+)$/, viewGarment, 'library'],
     [/^\/skills$/, viewSkills, 'skills'],
     [/^\/technique\/([^/]+)$/, viewTechnique, 'skills'],
+    [/^\/ideas$/, viewIdeas, 'ideas'],
+    [/^\/inspo$/, viewInspo, 'inspo'],
+    [/^\/idea\/new$/, viewIdeaNew, 'ideas'],
+    [/^\/idea\/([^/]+)$/, viewIdea, 'ideas'],
   ];
 
   async function render() {
@@ -694,6 +702,260 @@
       if ($('#pdf-suggested')) $('#pdf-suggested').onclick = () => { $('#pdf-page').value = suggested; go(); };
       $('#pdf-page').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
     }
+  }
+
+  /* ---------- Ideas (casual: reference photos in, Claude's thoughts out) ---------- */
+
+  const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.7.0/+esm';
+  const IDEA_SYSTEM = `You are a friendly, experienced sewist and patternmaker chatting with someone who is learning garment construction.
+They share reference photos of something they'd like to make. Reply casually and helpfully: what the garment is, the key construction details you can see (seams, closures, darts, finishes), suitable fabrics, roughly how hard it is, and a sensible way to start (pattern ideas, what to practise first).
+Keep it conversational and reasonably short; use a few short headings or bullets only when they help. If something can't be seen in the photo, say so rather than guessing.`;
+
+  const getKey = () => { try { return localStorage.getItem('anthropicKey') || ''; } catch { return ''; } };
+  const setKey = (k) => { try { localStorage.setItem('anthropicKey', k); } catch { /* private mode */ } };
+
+  let sdkPromise;
+  async function claudeClient() {
+    const key = getKey();
+    if (!key) throw new Error('Add your Anthropic API key first (below).');
+    sdkPromise ||= import(SDK_URL);
+    const { default: Anthropic } = await sdkPromise;
+    // The key stays in this browser and is sent only to Anthropic.
+    return new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
+  }
+
+  const blobToBase64 = (blob) => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1]);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+
+  // Turn a stored idea into API messages: photos + note first, then the chat so far.
+  async function ideaMessages(idea) {
+    const images = await Promise.all(idea.photos.map(async (b) => ({
+      type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await blobToBase64(b) } })));
+    const first = { role: 'user', content: [...images, { type: 'text', text: idea.note || 'This is what I want to make. What do you think?' }] };
+    return [first, ...idea.messages.map((m) => ({ role: m.role, content: m.content }))];
+  }
+
+  // Stream a reply, updating `onText` as it arrives; returns the final content blocks.
+  async function askClaude(idea, onText) {
+    const client = await claudeClient();
+    const stream = client.beta.messages.stream({
+      model: 'claude-opus-5-5',
+      max_tokens: 16000,
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'medium' },
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      system: IDEA_SYSTEM,
+      messages: await ideaMessages(idea),
+    });
+    let text = '';
+    stream.on('text', (t) => { text += t; onText(text); });
+    const final = await stream.finalMessage();
+    if (final.stop_reason === 'refusal') throw new Error("Claude declined to answer this one. Try different photos or wording.");
+    return final.content;
+  }
+
+  const replyText = (content) => (Array.isArray(content) ? content : [{ type: 'text', text: content }])
+    .filter((b) => b.type === 'text').map((b) => b.text).join('');
+  // Light formatting for replies: paragraphs, bullets, **bold**, # headings.
+  const fmt = (t) => esc(t)
+    .replace(/^#{1,4} (.+)$/gm, '<strong>$1</strong>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/^[-*] (.+)$/gm, '• $1')
+    .split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+
+  function keyForm() {
+    return `
+      <details class="idea-key"${getKey() ? '' : ' open'}>
+        <summary class="small muted">${getKey() ? 'Anthropic API key saved in this browser' : 'Add your Anthropic API key to get replies'}</summary>
+        <p class="small muted">Get one at console.anthropic.com. It's stored only in this browser and sent only to Anthropic; each reply costs a few cents.</p>
+        <div class="row"><input id="api-key" type="password" placeholder="sk-ant-…" value="${esc(getKey())}" autocomplete="off">
+        <button type="button" id="api-key-save">Save key</button></div>
+      </details>`;
+  }
+  function wireKeyForm() {
+    $('#api-key-save').onclick = () => { setKey($('#api-key').value.trim()); render(); };
+  }
+
+  async function viewIdeas() {
+    const ideas = (await db.all('ideas')).sort((a, b) => b.created - a.created);
+    const cards = await Promise.all(ideas.map(async (i) => `
+      <a class="idea-card" href="#/idea/${i.id}">
+        ${i.photos[0] ? `<img src="${await thumbOf(i.photos[0])}" alt="">` : ''}
+        <span>${esc(i.note || 'Untitled idea')}</span>
+        <span class="small muted">${new Date(i.created).toLocaleDateString()}</span>
+      </a>`));
+    app.innerHTML = `
+      <div class="row spread"><h1>Ideas</h1><a class="btn primary" href="#/idea/new">New idea</a></div>
+      <p class="muted">Just for fun: drop in reference pictures of something you'd like to make and chat about it.</p>
+      ${keyForm()}
+      ${ideas.length ? `<div class="idea-grid">${cards.join('')}</div>` : '<p class="muted">No ideas yet.</p>'}`;
+    wireKeyForm();
+  }
+
+  async function viewIdeaNew() {
+    let photos = [];
+    app.innerHTML = `
+      <h1>New idea</h1>
+      <label class="btn">Add reference pictures…<input type="file" accept="image/*" multiple id="idea-photos" hidden></label>
+      <div class="photos" id="idea-previews"></div>
+      <label for="idea-note">What do you want to make? (optional)</label>
+      <textarea id="idea-note" placeholder="e.g. I love the collar on this. Could I make it in linen?"></textarea>
+      ${keyForm()}
+      <p><button class="primary" id="idea-go" disabled>Get thoughts</button></p>`;
+    wireKeyForm();
+    const previews = async () => {
+      $('#idea-previews').innerHTML = (await Promise.all(photos.map(async (b) =>
+        `<div class="photo"><img src="${await thumbOf(b)}" alt=""></div>`))).join('');
+      $('#idea-go').disabled = !photos.length;
+    };
+    $('#idea-photos').onchange = async (e) => {
+      photos = photos.concat(await Promise.all([...e.target.files].map(shrink))).slice(0, 10);
+      previews();
+    };
+    $('#idea-go').onclick = async () => {
+      const idea = { id: uid(), created: Date.now(), note: $('#idea-note').value.trim(), photos, messages: [] };
+      await db.put('ideas', idea);
+      location.hash = `#/idea/${idea.id}?ask`;
+    };
+  }
+
+  async function viewIdea(rawId) {
+    const [id, flag] = rawId.split('?');
+    const idea = await db.get('ideas', id);
+    if (!idea) return notFound('Idea');
+    const bubbles = () => idea.messages.map((m) => m.role === 'user'
+      ? `<div class="bubble me">${esc(replyText(m.content))}</div>`
+      : `<div class="bubble">${fmt(replyText(m.content))}</div>`).join('');
+    const pics = await Promise.all(idea.photos.map(async (b) => `<div class="photo"><img src="${await thumbOf(b)}" alt=""></div>`));
+    app.innerHTML = `
+      <div class="row spread"><h1>${esc(idea.note || 'Idea')}</h1>
+        <button class="danger" id="idea-del">Delete</button></div>
+      <div class="photos">${pics.join('')}</div>
+      <div id="chat">${bubbles()}</div>
+      <div id="pending"></div>
+      <textarea id="followup" placeholder="Ask a follow-up…"></textarea>
+      <p><button class="primary" id="send">${idea.messages.length ? 'Send' : 'Get thoughts'}</button></p>
+      ${keyForm()}`;
+    wireKeyForm();
+
+    const ask = async () => {
+      const btn = $('#send');
+      btn.disabled = true;
+      $('#pending').innerHTML = '<div class="bubble muted">Looking…</div>';
+      try {
+        const content = await askClaude(idea, (t) => { $('#pending').innerHTML = `<div class="bubble">${fmt(t)}</div>`; });
+        idea.messages.push({ role: 'assistant', content });
+        await db.put('ideas', idea);
+        $('#chat').innerHTML = bubbles();
+        $('#pending').innerHTML = '';
+      } catch (err) {
+        // Drop an unanswered question so the chat stays user/assistant alternating.
+        if (idea.messages.at(-1)?.role === 'user') { idea.messages.pop(); await db.put('ideas', idea); $('#chat').innerHTML = bubbles(); }
+        $('#pending').innerHTML = `<p class="danger">${esc(err.message || err)}</p>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Send';
+      }
+    };
+    $('#send').onclick = async () => {
+      const q = $('#followup').value.trim();
+      if (idea.messages.length) {
+        if (!q) return;
+        idea.messages.push({ role: 'user', content: q });
+        await db.put('ideas', idea);
+        $('#followup').value = '';
+        $('#chat').innerHTML = bubbles();
+      }
+      ask();
+    };
+    $('#idea-del').onclick = async () => {
+      if (!confirm('Delete this idea and its pictures?')) return;
+      await tx('ideas', 'readwrite', (s) => s.delete(id));
+      location.hash = '#/ideas';
+    };
+    if (flag === 'ask' && !idea.messages.length) {
+      history.replaceState(null, '', `#/idea/${id}`);
+      ask();
+    }
+  }
+
+  /* ---------- Inspo (saved links, pictures and videos to try later) ---------- */
+
+  const inspoFilter = { show: 'todo' };
+  const siteOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
+
+  async function viewInspo() {
+    const all = (await db.all('inspo')).sort((a, b) => b.created - a.created);
+    const items = all.filter((i) => inspoFilter.show === 'all' || (inspoFilter.show === 'tried') === !!i.tried);
+    const media = async (i) => {
+      if (i.kind === 'image') return `<img src="${await thumbOf(i.blob)}" alt="">`;
+      if (i.kind === 'video') return `<video src="${urlFor(i.blob)}" controls preload="metadata" playsinline></video>`;
+      return `<a class="inspo-link" href="${esc(i.url)}" target="_blank" rel="noopener">${esc(siteOf(i.url))} ↗</a>`;
+    };
+    const cards = await Promise.all(items.map(async (i) => `
+      <div class="inspo-card${i.tried ? ' tried' : ''}" data-id="${i.id}">
+        ${await media(i)}
+        ${i.note ? `<p>${esc(i.note)}</p>` : ''}
+        <div class="row small">
+          <label style="display:inline"><input type="checkbox" class="inspo-tried"${i.tried ? ' checked' : ''}> Tried</label>
+          <button type="button" class="link inspo-del">Delete</button>
+        </div>
+      </div>`));
+    const tab = (v, label) => `<button type="button" class="inspo-show${inspoFilter.show === v ? ' primary' : ''}" data-v="${v}">${label}</button>`;
+    app.innerHTML = `
+      <h1>Inspo</h1>
+      <p class="muted">Things you spotted on Instagram, Pinterest and elsewhere, saved to try later.</p>
+      <div class="inspo-add">
+        <input id="inspo-url" type="url" placeholder="Paste a link (Instagram, Pinterest, YouTube…)">
+        <label class="btn">Add pictures or videos…<input type="file" accept="image/*,video/*" multiple id="inspo-files" hidden></label>
+        <textarea id="inspo-note" placeholder="Note (optional): what caught your eye?"></textarea>
+        <p><button class="primary" id="inspo-save">Save link</button></p>
+      </div>
+      <div class="row">${tab('todo', 'To try')}${tab('tried', 'Tried')}${tab('all', 'All')}</div>
+      ${items.length ? `<div class="inspo-grid">${cards.join('')}</div>` : '<p class="muted">Nothing here yet.</p>'}`;
+
+    const note = () => $('#inspo-note').value.trim();
+    $('#inspo-save').onclick = async () => {
+      let url = $('#inspo-url').value.trim();
+      if (!url) return $('#inspo-url').focus();
+      if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+      await db.put('inspo', { id: uid(), created: Date.now(), kind: 'link', url, note: note(), tried: false });
+      render();
+    };
+    $('#inspo-files').onchange = async (e) => {
+      try {
+        for (const f of e.target.files) {
+          const isVideo = f.type.startsWith('video/');
+          // Pictures are shrunk like garment photos; videos are copied as-is so they survive reloads.
+          const blob = isVideo ? new Blob([await f.arrayBuffer()], { type: f.type }) : await shrink(f);
+          await db.put('inspo', { id: uid(), created: Date.now(), kind: isVideo ? 'video' : 'image', blob, note: note(), tried: false });
+        }
+        navigator.storage?.persist?.().catch(() => {});
+      } catch (err) {
+        alert(`Couldn't save that file: ${err.message || err}. Check there's space on this device.`);
+      }
+      render();
+    };
+    $$('.inspo-show').forEach((b) => { b.onclick = () => { inspoFilter.show = b.dataset.v; render(); }; });
+    $$('.inspo-card').forEach((card) => {
+      const id = card.dataset.id;
+      $('.inspo-tried', card).onchange = async (e) => {
+        const item = await db.get('inspo', id);
+        item.tried = e.target.checked;
+        await db.put('inspo', item);
+        render();
+      };
+      $('.inspo-del', card).onclick = async () => {
+        if (!confirm('Delete this saved item?')) return;
+        await tx('inspo', 'readwrite', (s) => s.delete(id));
+        render();
+      };
+    });
   }
 
   /* ---------- Backup ---------- */

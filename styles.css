@@ -362,3 +362,25 @@ label.link { cursor: pointer; margin: 0; color: var(--accent); text-decoration: 
   .toast, .burst i, .node-pop { animation: none !important; }
   .burst { display: none; }
 }
+
+/* ---------- Ideas ---------- */
+.idea-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; margin-top: 16px; }
+.idea-card { display: flex; flex-direction: column; gap: 4px; color: inherit; text-decoration: none; background: var(--card); border: 1px solid var(--line); padding: 8px; }
+.idea-card img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; }
+.idea-key { margin: 16px 0; }
+.idea-key input { flex: 1 1 220px; min-width: 0; }
+.bubble { background: var(--card); border: 1px solid var(--line); padding: 10px 14px; margin: 12px 0; line-height: 1.55; }
+.bubble p { margin: 0 0 8px; }
+.bubble p:last-child { margin-bottom: 0; }
+.bubble.me { background: var(--wash); margin-left: 15%; white-space: pre-wrap; }
+p.danger { color: var(--danger); }
+
+/* ---------- Inspo ---------- */
+.inspo-add { display: grid; gap: 10px; margin: 16px 0; }
+.inspo-add textarea { min-height: 60px; }
+.inspo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin-top: 16px; }
+.inspo-card { background: var(--card); border: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.inspo-card img, .inspo-card video { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; background: var(--wash); }
+.inspo-card p { margin: 0; overflow-wrap: anywhere; }
+.inspo-card.tried { opacity: 0.7; }
+.inspo-link { display: flex; align-items: center; justify-content: center; aspect-ratio: 3 / 4; background: var(--wash); color: var(--accent); overflow-wrap: anywhere; text-align: center; padding: 8px; }
