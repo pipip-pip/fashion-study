@@ -106,6 +106,7 @@
     [/^\/technique\/([^/]+)$/, viewTechnique, 'skills'],
     [/^\/ideas$/, viewIdeas, 'ideas'],
     [/^\/inspo$/, viewInspo, 'inspo'],
+    [/^\/settings$/, viewSettings, 'settings'],
     [/^\/idea\/new$/, viewIdeaNew, 'ideas'],
     [/^\/idea\/([^/]+)$/, viewIdea, 'ideas'],
   ];
@@ -717,7 +718,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
   let sdkPromise;
   async function claudeClient() {
     const key = getKey();
-    if (!key) throw new Error('Add your Anthropic API key first (below).');
+    if (!key) throw new Error('Add your Anthropic API key in Settings first.');
     sdkPromise ||= import(SDK_URL);
     const { default: Anthropic } = await sdkPromise;
     // The key stays in this browser and is sent only to Anthropic.
@@ -768,17 +769,23 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     .replace(/^[-*] (.+)$/gm, '• $1')
     .split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
 
-  function keyForm() {
-    return `
-      <details class="idea-key"${getKey() ? '' : ' open'}>
-        <summary class="small muted">${getKey() ? 'Anthropic API key saved in this browser' : 'Add your Anthropic API key to get replies'}</summary>
-        <p class="small muted">Get one at console.anthropic.com. It's stored only in this browser and sent only to Anthropic; each reply costs a few cents.</p>
-        <div class="row"><input id="api-key" type="password" placeholder="sk-ant-…" value="${esc(getKey())}" autocomplete="off">
-        <button type="button" id="api-key-save">Save key</button></div>
-      </details>`;
-  }
-  function wireKeyForm() {
+  // Shown on Ideas pages only when no key is saved; the key itself lives in Settings.
+  const keyHint = () => (getKey() ? '' :
+    '<p class="small muted">To get replies, add your Anthropic API key in <a href="#/settings">Settings</a>.</p>');
+
+  function viewSettings() {
+    app.innerHTML = `
+      <h1>Settings</h1>
+      <h2>Anthropic API key</h2>
+      <p class="small muted">Used by Ideas to get replies. Get one at console.anthropic.com. It's stored only in this browser and sent only to Anthropic; each reply costs a few cents.</p>
+      <div class="row settings-key">
+        <input id="api-key" type="password" placeholder="sk-ant-…" value="${esc(getKey())}" autocomplete="off">
+        <button type="button" class="primary" id="api-key-save">Save</button>
+        ${getKey() ? '<button type="button" class="danger" id="api-key-clear">Remove</button>' : ''}
+      </div>
+      <p class="small muted" id="key-note">${getKey() ? 'A key is saved in this browser.' : 'No key saved yet.'}</p>`;
     $('#api-key-save').onclick = () => { setKey($('#api-key').value.trim()); render(); };
+    if ($('#api-key-clear')) $('#api-key-clear').onclick = () => { setKey(''); render(); };
   }
 
   async function viewIdeas() {
@@ -792,9 +799,8 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     app.innerHTML = `
       <div class="row spread"><h1>Ideas</h1><a class="btn primary" href="#/idea/new">New idea</a></div>
       <p class="muted">Just for fun: drop in reference pictures of something you'd like to make and chat about it.</p>
-      ${keyForm()}
+      ${keyHint()}
       ${ideas.length ? `<div class="idea-grid">${cards.join('')}</div>` : '<p class="muted">No ideas yet.</p>'}`;
-    wireKeyForm();
   }
 
   async function viewIdeaNew() {
@@ -805,9 +811,8 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       <div class="photos" id="idea-previews"></div>
       <label for="idea-note">What do you want to make? (optional)</label>
       <textarea id="idea-note" placeholder="e.g. I love the collar on this. Could I make it in linen?"></textarea>
-      ${keyForm()}
+      ${keyHint()}
       <p><button class="primary" id="idea-go" disabled>Get thoughts</button></p>`;
-    wireKeyForm();
     const previews = async () => {
       $('#idea-previews').innerHTML = (await Promise.all(photos.map(async (b) =>
         `<div class="photo"><img src="${await thumbOf(b)}" alt=""></div>`))).join('');
@@ -840,8 +845,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       <div id="pending"></div>
       <textarea id="followup" placeholder="Ask a follow-up…"></textarea>
       <p><button class="primary" id="send">${idea.messages.length ? 'Send' : 'Get thoughts'}</button></p>
-      ${keyForm()}`;
-    wireKeyForm();
+      ${keyHint()}`;
 
     const ask = async () => {
       const btn = $('#send');
