@@ -670,7 +670,12 @@
       const file = e.target.files[0];
       if (!file) return;
       try {
-        await db.put('books', { id: bookId, name: file.name, blob: file });
+        // Copy the bytes into a standalone Blob: some browsers (Safari) store a File as a
+        // reference to the original on disk, which stops working after a reload.
+        const blob = new Blob([await file.arrayBuffer()], { type: 'application/pdf' });
+        await db.put('books', { id: bookId, name: file.name, blob });
+        // Ask the browser not to evict this site's storage, so the PDF survives between visits.
+        navigator.storage?.persist?.().catch(() => {});
         render();
       } catch (err) {
         alert(`Couldn't store that PDF: ${err.message || err}. Check there's space on this device and try again.`);
