@@ -24,7 +24,7 @@
   /* ---------- Storage ---------- */
 
   const dbReady = new Promise((resolve, reject) => {
-    const req = indexedDB.open('fashion-study', 4);
+    const req = indexedDB.open('fashion-study', 5);
     req.onupgradeneeded = (e) => {
       const d = req.result;
       if (e.oldVersion < 1) {
@@ -38,6 +38,8 @@
       if (e.oldVersion < 3) d.createObjectStore('ideas', { keyPath: 'id' });
       // Saved links, pictures and videos to try later (separate from ideas).
       if (e.oldVersion < 4) d.createObjectStore('inspo', { keyPath: 'id' });
+      // Course lesson notes (BAFD), with their photos and files inline.
+      if (e.oldVersion < 5) d.createObjectStore('lessons', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -103,6 +105,10 @@
     [/^\/garment\/([^/]+)\/edit$/, (id) => viewGarmentForm(id), 'library'],
     [/^\/garment\/([^/]+)$/, viewGarment, 'library'],
     [/^\/skills$/, viewSkills, 'skills'],
+    [/^\/course$/, viewCourse, 'course'],
+    [/^\/lesson\/new$/, () => viewLessonForm(null), 'course'],
+    [/^\/lesson\/([^/]+)\/edit$/, (id) => viewLessonForm(id), 'course'],
+    [/^\/lesson\/([^/]+)$/, viewLesson, 'course'],
     [/^\/technique\/([^/]+)$/, viewTechnique, 'skills'],
     [/^\/ideas$/, viewIdeas, 'ideas'],
     [/^\/inspo$/, viewInspo, 'inspo'],
@@ -117,7 +123,7 @@
     objectUrls.forEach((u) => URL.revokeObjectURL(u));
     objectUrls = [];
 
-    const path = decodeURIComponent(location.hash.slice(1)) || '/library';
+    const path = decodeURIComponent(location.hash.slice(1)) || '/skills';
     for (const [pattern, view, tab] of routes) {
       const m = path.match(pattern);
       if (!m) continue;
@@ -131,12 +137,12 @@
       window.scrollTo(0, 0);
       return;
     }
-    location.hash = '#/library';
+    location.hash = '#/skills';
   }
   window.addEventListener('hashchange', render);
 
   function notFound(what) {
-    app.innerHTML = `<p>We couldn't find that ${esc(what.toLowerCase())}. It may have been deleted. <a href="#/library">Back to the library</a></p>`;
+    app.innerHTML = `<p>We couldn't find that ${esc(what.toLowerCase())}. It may have been deleted. <a href="#/skills">Back to Skills</a></p>`;
   }
 
   /* ---------- Library ---------- */
@@ -151,9 +157,10 @@
 
     app.innerHTML = `
       <div class="row spread">
-        <h1>Library</h1>
+        <h1>Garments</h1>
         <a class="btn primary" href="#/garment/new">Add garment</a>
       </div>
+      <p class="muted">Garments you study or make. Photograph a piece, tag how it's constructed, and link each feature to a technique in Skills.</p>
       ${garments.length ? `
       <div class="filters">
         <select id="f-category" aria-label="Filter by category">
@@ -167,14 +174,7 @@
           ${usedTechniques.map((t) => `<option value="${t.id}"${t.id === filters.technique ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}
         </select>
       </div>` : ''}
-      <div id="grid"></div>
-      <h2>Backup</h2>
-      <p class="muted small">Everything lives only in this browser, on this device. Export a backup now and then. It's also how you move your library to another device.</p>
-      <div class="row">
-        <button id="export">Export backup</button>
-        <button id="import">Import backup</button>
-        <input id="import-file" type="file" accept="application/json,.json" hidden>
-      </div>`;
+      <div id="grid"></div>`;
 
     const paint = () => {
       const shown = garments.filter((g) =>
@@ -204,9 +204,6 @@
       const el = $('#f-' + key);
       if (el) el.onchange = () => { filters[key] = el.value; paint(); };
     }
-    $('#export').onclick = exportBackup;
-    $('#import').onclick = () => $('#import-file').click();
-    $('#import-file').onchange = (e) => importBackup(e.target.files[0]);
   }
 
   /* ---------- Garment detail ---------- */
@@ -221,7 +218,7 @@
 
     const isLink = /^https?:\/\//i.test(g.source);
     app.innerHTML = `
-      <p class="small"><a href="#/library">← Library</a></p>
+      <p class="small"><a href="#/library">← Garments</a></p>
       <div class="row spread">
         <h1>${esc(g.name)}</h1>
         <div class="row">
@@ -560,6 +557,8 @@
     const card = CARDS[id];
     const user = (await db.get('cardUser', id)) || { id, chapter: '', pdfPage: '', videoUrl: '', notes: '' };
     const garments = (await db.all('garments')).filter((g) => g.features.some((f) => f.techniqueId === id));
+    const lessons = (await db.all('lessons')).filter((l) => l.techniques.includes(id))
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     const state = (await skillStates())[id];
     const bookId = card && card.sources.book;
     const book = card && BOOKS[bookId];
@@ -644,12 +643,18 @@
         <span class="saved-note" id="saved-note" role="status"></span>
       </div>
 
+      <h2>Learned at BAFD</h2>
+      ${lessons.length ? `<ul class="lesson-list">${lessons.map((l) => `<li><a href="#/lesson/${l.id}">
+        <span class="lesson-title">${esc(l.title || 'Untitled lesson')}</span>
+        <span class="small muted">${esc([l.module, fmtDate(l.date)].filter(Boolean).join(' · '))}</span></a></li>`).join('')}</ul>`
+        : '<p class="muted">No course lessons tagged with this yet. Tag it on a lesson in Course and it\'ll show up here.</p>'}
+
       <h2>Garments that use it</h2>
       ${garments.length ? `<div class="grid">${garments.map((g) => `
         <a class="tile" href="#/garment/${g.id}">
           <div class="pic">${g.thumb ? `<img src="${g.thumb}" alt="">` : 'No photo'}</div>
           <div class="info"><span class="name">${esc(g.name)}</span>${statusChip(g.status)}</div>
-        </a>`).join('')}</div>` : '<p class="muted">No garments use this yet. Tag it on one in your library and it\'ll show up here.</p>'}`;
+        </a>`).join('')}</div>` : '<p class="muted">No garments use this yet. Tag it on one in Garments and it\'ll show up here.</p>'}`;
 
     if (lesson) StepCard.mount($('#stepcard'), { title: t.name, steps: lesson.steps, done: lesson.done });
 
@@ -703,6 +708,198 @@
       if ($('#pdf-suggested')) $('#pdf-suggested').onclick = () => { $('#pdf-page').value = suggested; go(); };
       $('#pdf-page').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
     }
+  }
+
+  /* ---------- Course (British Academy of Fashion Design lesson notebook) ---------- */
+
+  const courseFilter = { module: '', q: '' };
+  const fmtDate = (d) => (d ? new Date(d + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  // Modules in first-seen order (by their earliest lesson date), so the course reads in sequence.
+  function moduleOrder(lessons) {
+    const first = {};
+    lessons.forEach((l) => { const m = l.module || 'No module'; if (!first[m] || l.date < first[m]) first[m] = l.date || ''; });
+    return Object.keys(first).sort((a, b) => (first[b] || '').localeCompare(first[a] || ''));
+  }
+
+  async function viewCourse() {
+    const lessons = await db.all('lessons');
+    const modules = moduleOrder(lessons);
+    if (courseFilter.module && !modules.includes(courseFilter.module)) courseFilter.module = '';
+    app.innerHTML = `
+      <div class="row spread"><h1>Course</h1><a class="btn primary" href="#/lesson/new">New lesson</a></div>
+      <p class="muted">Your British Academy of Fashion Design notebook: what you learned in each lesson, with photos, handouts and the techniques it covers.</p>
+      ${lessons.length ? `
+      <div class="filters">
+        <input id="c-q" type="search" placeholder="Search notes…" value="${esc(courseFilter.q)}" aria-label="Search lessons">
+        <select id="c-module" aria-label="Filter by module"><option value="">All modules</option>${options(modules, courseFilter.module)}</select>
+      </div>` : ''}
+      <div id="lessons"></div>`;
+
+    const paint = () => {
+      const q = courseFilter.q.toLowerCase();
+      const shown = lessons.filter((l) => (!courseFilter.module || (l.module || 'No module') === courseFilter.module) &&
+        (!q || [l.title, l.notes, l.module, ...l.todos.map((t) => t.text)].join(' ').toLowerCase().includes(q)));
+      const box = $('#lessons');
+      if (!lessons.length) {
+        box.innerHTML = `<div class="empty"><p>No lessons yet.</p><p>After your next class, add what you learned. Photos of the demo or your sample are enough to start.</p></div>`;
+        return;
+      }
+      if (!shown.length) { box.innerHTML = '<div class="empty">Nothing matches. Try another search or module.</div>'; return; }
+      box.innerHTML = moduleOrder(shown).map((m) => {
+        const list = shown.filter((l) => (l.module || 'No module') === m).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        return `<h2>${esc(m)}</h2><ul class="lesson-list">${list.map((l) => {
+          const open = l.todos.filter((t) => !t.done).length;
+          const meta = [fmtDate(l.date),
+            l.photos.length && `${l.photos.length} photo${l.photos.length > 1 ? 's' : ''}`,
+            l.files.length && `${l.files.length} file${l.files.length > 1 ? 's' : ''}`,
+            open && `${open} to practise`].filter(Boolean).join(' · ');
+          return `<li><a href="#/lesson/${l.id}"><span class="lesson-title">${esc(l.title || 'Untitled lesson')}</span>
+            <span class="small muted">${esc(meta)}</span>
+            ${l.techniques.length ? `<span class="small">${l.techniques.filter((t) => TECH[t]).map((t) => `<span class="chip">${esc(TECH[t].name)}</span>`).join(' ')}</span>` : ''}</a></li>`;
+        }).join('')}</ul>`;
+      }).join('');
+    };
+    paint();
+    if ($('#c-q')) $('#c-q').oninput = (e) => { courseFilter.q = e.target.value; paint(); };
+    if ($('#c-module')) $('#c-module').onchange = (e) => { courseFilter.module = e.target.value; paint(); };
+  }
+
+  async function viewLesson(id) {
+    const l = await db.get('lessons', id);
+    if (!l) return notFound('Lesson');
+    const pics = await Promise.all(l.photos.map(async (b, i) =>
+      `<button type="button" class="photo lesson-pic" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>`));
+    app.innerHTML = `
+      <p class="small"><a href="#/course">← Course</a></p>
+      <div class="row spread">
+        <h1>${esc(l.title || 'Untitled lesson')}</h1>
+        <a class="btn" href="#/lesson/${l.id}/edit">Edit</a>
+      </div>
+      <p class="muted">${esc([l.module, fmtDate(l.date)].filter(Boolean).join(' · '))}</p>
+      ${l.techniques.length ? `<p>${l.techniques.filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join(' ')}</p>` : ''}
+      ${l.notes ? `<h2>Notes</h2><p class="notes">${esc(l.notes)}</p>` : ''}
+      ${l.todos.length ? `<h2>To practise</h2><ul class="todos">${l.todos.map((t, i) => `
+        <li><label><input type="checkbox" data-i="${i}"${t.done ? ' checked' : ''}> ${esc(t.text)}</label></li>`).join('')}</ul>` : ''}
+      ${pics.length ? `<h2>Photos</h2><div class="photos">${pics.join('')}</div>` : ''}
+      ${l.files.length ? `<h2>Files</h2><ul class="files">${l.files.map((f) => `
+        <li><a href="${urlFor(f.blob)}" target="_blank" rel="noopener" download="${esc(f.name)}">${esc(f.name)}</a></li>`).join('')}</ul>` : ''}`;
+
+    $$('.todos input').forEach((cb) => { cb.onchange = async () => {
+      l.todos[cb.dataset.i].done = cb.checked;
+      await db.put('lessons', l);
+    }; });
+    $$('.lesson-pic').forEach((btn) => { btn.onclick = () => {
+      openLightbox(urlFor(l.photos[btn.dataset.i]), l.title || 'Lesson photo');
+    }; });
+  }
+
+  async function viewLessonForm(id) {
+    const existing = id ? await db.get('lessons', id) : null;
+    if (id && !existing) return notFound('Lesson');
+    const all = await db.all('lessons');
+    const l = existing || { id: uid(), module: all.length ? moduleOrder(all)[0] : '', title: '', date: today(), notes: '',
+      photos: [], files: [], techniques: [], todos: [] };
+    let photos = [...l.photos];
+    let files = [...l.files];
+    let todos = l.todos.map((t) => ({ ...t }));
+    const modules = moduleOrder(all).filter((m) => m !== 'No module');
+    const back = existing ? `#/lesson/${l.id}` : '#/course';
+
+    app.innerHTML = `
+      <p class="small"><a href="${back}">← Cancel</a></p>
+      <h1>${existing ? 'Edit lesson' : 'New lesson'}</h1>
+      <label for="l-title">Lesson title</label>
+      <input id="l-title" value="${esc(l.title)}" placeholder="e.g. Bodice block drafting">
+      <div class="row">
+        <div style="flex:1 1 240px"><label for="l-module">Module</label>
+          <input id="l-module" list="l-modules" value="${esc(l.module)}" placeholder="e.g. Module 3 · Pattern Cutting">
+          <datalist id="l-modules">${modules.map((m) => `<option value="${esc(m)}">`).join('')}</datalist></div>
+        <div><label for="l-date">Date</label><input id="l-date" type="date" value="${esc(l.date)}"></div>
+      </div>
+      <label for="l-notes">What I learned</label>
+      <textarea id="l-notes" placeholder="In your own words: the method, tips from the tutor, mistakes to avoid…">${esc(l.notes)}</textarea>
+
+      <label>Techniques covered</label>
+      <div class="tech-picks">${TECHNIQUES.map((t) => `
+        <label class="chip pick"><input type="checkbox" value="${t.id}"${l.techniques.includes(t.id) ? ' checked' : ''}> ${esc(t.name)}</label>`).join('')}</div>
+
+      <label>To practise</label>
+      <ul class="todos" id="l-todos"></ul>
+      <div class="row"><input id="l-todo" placeholder="e.g. Redraft the back bodice at home" style="flex:1 1 240px">
+        <button type="button" id="l-todo-add">Add</button></div>
+
+      <label>Photos</label>
+      <label class="btn">Add photos…<input type="file" accept="image/*" multiple id="l-photos" hidden></label>
+      <div class="photos" id="l-previews"></div>
+
+      <label>Files (handouts, worksheets)</label>
+      <label class="btn">Add files…<input type="file" multiple id="l-files" hidden></label>
+      <ul class="files" id="l-filelist"></ul>
+
+      <div class="row" style="margin-top:20px">
+        <button class="primary" id="l-save">Save lesson</button>
+        <a class="btn" href="${back}">Cancel</a>
+        ${existing ? '<button type="button" class="danger" id="l-del">Delete lesson</button>' : ''}
+      </div>`;
+
+    const paintTodos = () => {
+      $('#l-todos').innerHTML = todos.map((t, i) => `<li><label><input type="checkbox" data-i="${i}"${t.done ? ' checked' : ''}> ${esc(t.text)}</label>
+        <button type="button" class="link small" data-rm="${i}">Remove</button></li>`).join('');
+      $$('#l-todos input').forEach((cb) => { cb.onchange = () => { todos[cb.dataset.i].done = cb.checked; }; });
+      $$('#l-todos [data-rm]').forEach((b) => { b.onclick = () => { todos.splice(b.dataset.rm, 1); paintTodos(); }; });
+    };
+    const paintPhotos = async () => {
+      $('#l-previews').innerHTML = (await Promise.all(photos.map(async (b, i) => `
+        <div class="photo"><img src="${await thumbOf(b)}" alt=""><button type="button" class="link small" data-rm="${i}">Remove</button></div>`))).join('');
+      $$('#l-previews [data-rm]').forEach((b) => { b.onclick = () => { photos.splice(b.dataset.rm, 1); paintPhotos(); }; });
+    };
+    const paintFiles = () => {
+      $('#l-filelist').innerHTML = files.map((f, i) => `<li>${esc(f.name)} <button type="button" class="link small" data-rm="${i}">Remove</button></li>`).join('');
+      $$('#l-filelist [data-rm]').forEach((b) => { b.onclick = () => { files.splice(b.dataset.rm, 1); paintFiles(); }; });
+    };
+    paintTodos(); paintPhotos(); paintFiles();
+
+    const addTodo = () => {
+      const text = $('#l-todo').value.trim();
+      if (!text) return;
+      todos.push({ text, done: false });
+      $('#l-todo').value = '';
+      paintTodos();
+    };
+    $('#l-todo-add').onclick = addTodo;
+    $('#l-todo').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addTodo(); } };
+    $('#l-photos').onchange = async (e) => { photos = photos.concat(await Promise.all([...e.target.files].map(shrink))); paintPhotos(); };
+    $('#l-files').onchange = async (e) => {
+      // Copy the bytes so the file still opens after a reload (see the PDF note above).
+      const added = await Promise.all([...e.target.files].map(async (f) => ({ name: f.name, blob: new Blob([await f.arrayBuffer()], { type: f.type }) })));
+      files = files.concat(added);
+      paintFiles();
+    };
+
+    $('#l-save').onclick = async () => {
+      const record = { ...l,
+        title: $('#l-title').value.trim(),
+        module: $('#l-module').value.trim(),
+        date: $('#l-date').value,
+        notes: $('#l-notes').value.trim(),
+        techniques: $$('.tech-picks input:checked').map((c) => c.value),
+        todos, photos, files,
+        created: l.created || Date.now(), updated: Date.now() };
+      try {
+        await db.put('lessons', record);
+        navigator.storage?.persist?.().catch(() => {});
+        location.hash = `#/lesson/${record.id}`;
+      } catch (err) {
+        alert(`Couldn't save this lesson: ${err.message || err}. Check there's space on this device.`);
+      }
+    };
+    if ($('#l-del')) $('#l-del').onclick = async () => {
+      if (!confirm('Delete this lesson, its photos and files?')) return;
+      await tx('lessons', 'readwrite', (s) => s.delete(l.id));
+      location.hash = '#/course';
+    };
   }
 
   /* ---------- Ideas (casual: reference photos in, Claude's thoughts out) ---------- */
@@ -783,7 +980,17 @@ Keep it conversational and reasonably short; use a few short headings or bullets
         <button type="button" class="primary" id="api-key-save">Save</button>
         ${getKey() ? '<button type="button" class="danger" id="api-key-clear">Remove</button>' : ''}
       </div>
-      <p class="small muted" id="key-note">${getKey() ? 'A key is saved in this browser.' : 'No key saved yet.'}</p>`;
+      <p class="small muted" id="key-note">${getKey() ? 'A key is saved in this browser.' : 'No key saved yet.'}</p>
+      <h2>Backup</h2>
+      <p class="muted small">Everything lives only in this browser, on this device. Export a backup now and then. It covers your garments, course lessons and card notes (not Ideas, Inspo or the textbook). It's also how you move them to another device.</p>
+      <div class="row">
+        <button id="export">Export backup</button>
+        <button id="import">Import backup</button>
+        <input id="import-file" type="file" accept="application/json,.json" hidden>
+      </div>`;
+    $('#export').onclick = exportBackup;
+    $('#import').onclick = () => $('#import-file').click();
+    $('#import-file').onchange = (e) => importBackup(e.target.files[0]);
     $('#api-key-save').onclick = () => { setKey($('#api-key').value.trim()); render(); };
     if ($('#api-key-clear')) $('#api-key-clear').onclick = () => { setKey(''); render(); };
   }
@@ -980,7 +1187,10 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     const photos = await Promise.all((await db.all('photos')).map(async (p) => (
       { id: p.id, garmentId: p.garmentId, data: await blobToDataUrl(p.blob) })));
     const backup = { app: 'fashion-study', version: 1, exported: new Date().toISOString(),
-      garments: await db.all('garments'), photos, cardUser: await db.all('cardUser') };
+      garments: await db.all('garments'), photos, cardUser: await db.all('cardUser'),
+      lessons: await Promise.all((await db.all('lessons')).map(async (l) => ({ ...l,
+        photos: await Promise.all(l.photos.map(blobToDataUrl)),
+        files: await Promise.all(l.files.map(async (f) => ({ name: f.name, data: await blobToDataUrl(f.blob) }))) }))) };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: 'application/json' }));
     a.download = `fashion-study-backup-${backup.exported.slice(0, 10)}.json`;
@@ -993,12 +1203,16 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     try {
       const backup = JSON.parse(await file.text());
       if (backup.app !== 'fashion-study' || !Array.isArray(backup.garments)) throw new Error('Not a Fashion Study backup file');
-      if (!confirm(`Import ${backup.garments.length} garment(s)? Items already here with the same id will be replaced; nothing else is removed.`)) return;
+      if (!confirm(`Import ${backup.garments.length} garment(s) and ${(backup.lessons || []).length} lesson(s)? Items already here with the same id will be replaced; nothing else is removed.`)) return;
       const photos = (backup.photos || []).map((p) => ({ id: p.id, garmentId: p.garmentId, blob: dataUrlToBlob(p.data) }));
-      await tx(['garments', 'photos', 'cardUser'], 'readwrite', (gs, ps, cs) => {
+      const lessons = (backup.lessons || []).map((l) => ({ ...l,
+        photos: l.photos.map(dataUrlToBlob),
+        files: l.files.map((f) => ({ name: f.name, blob: dataUrlToBlob(f.data) })) }));
+      await tx(['garments', 'photos', 'cardUser', 'lessons'], 'readwrite', (gs, ps, cs, ls) => {
         backup.garments.forEach((g) => gs.put(g));
         photos.forEach((p) => ps.put(p));
         (backup.cardUser || []).forEach((c) => cs.put(c));
+        lessons.forEach((l) => ls.put(l));
       });
       render();
     } catch (err) {
