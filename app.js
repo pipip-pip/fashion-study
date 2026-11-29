@@ -557,7 +557,7 @@
     const card = CARDS[id];
     const user = (await db.get('cardUser', id)) || { id, chapter: '', pdfPage: '', videoUrl: '', notes: '' };
     const garments = (await db.all('garments')).filter((g) => g.features.some((f) => f.techniqueId === id));
-    const lessons = (await db.all('lessons')).filter((l) => l.techniques.includes(id))
+    const lessons = (await allLessons()).filter((l) => l.techniques.includes(id))
       .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     const state = (await skillStates())[id];
     const bookId = card && card.sources.book;
@@ -710,29 +710,52 @@
     }
   }
 
-  /* ---------- Course (British Academy of Fashion Design lesson notebook) ---------- */
+  /* ---------- Course (British Academy of Fashion Design lesson notebook) ----------
+   * Each lesson is a folder; everything inside it is a separate entry:
+   *   note  { title, text }        photo { blob, caption }      file { name, blob, caption }
+   *   link  { url, caption }       todo  { text, done }
+   */
 
   const courseFilter = { module: '', q: '' };
   const fmtDate = (d) => (d ? new Date(d + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
   const today = () => new Date().toISOString().slice(0, 10);
+  const ENTRY_KINDS = { note: 'Note', photo: 'Photo', file: 'File', link: 'Link', todo: 'To practise' };
 
-  // Modules in first-seen order (by their earliest lesson date), so the course reads in sequence.
+  // Lessons saved before folders had notes/photos/files/todos fields: turn those into entries.
+  function entriesOf(l) {
+    if (l.entries) return l.entries;
+    const t = l.created || Date.now();
+    return [
+      ...(l.notes ? [{ id: uid(), kind: 'note', title: '', text: l.notes, created: t }] : []),
+      ...(l.photos || []).map((blob) => ({ id: uid(), kind: 'photo', blob, caption: '', created: t })),
+      ...(l.files || []).map((f) => ({ id: uid(), kind: 'file', name: f.name, blob: f.blob, caption: '', created: t })),
+      ...(l.todos || []).map((td) => ({ id: uid(), kind: 'todo', text: td.text, done: td.done, created: t })),
+    ];
+  }
+  function normLesson(l) {
+    const { notes, photos, files, todos, ...rest } = l;
+    return { ...rest, techniques: l.techniques || [], entries: entriesOf(l) };
+  }
+  const allLessons = async () => (await db.all('lessons')).map(normLesson);
+  const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url].filter(Boolean).join(' ');
+
+  // Modules ordered by their most recent lesson, so the current module is on top.
   function moduleOrder(lessons) {
-    const first = {};
-    lessons.forEach((l) => { const m = l.module || 'No module'; if (!first[m] || l.date < first[m]) first[m] = l.date || ''; });
-    return Object.keys(first).sort((a, b) => (first[b] || '').localeCompare(first[a] || ''));
+    const last = {};
+    lessons.forEach((l) => { const m = l.module || 'No module'; if (!(m in last) || (l.date || '') > last[m]) last[m] = l.date || ''; });
+    return Object.keys(last).sort((a, b) => last[b].localeCompare(last[a]));
   }
 
   async function viewCourse() {
-    const lessons = await db.all('lessons');
+    const lessons = await allLessons();
     const modules = moduleOrder(lessons);
     if (courseFilter.module && !modules.includes(courseFilter.module)) courseFilter.module = '';
     app.innerHTML = `
       <div class="row spread"><h1>Course</h1><a class="btn primary" href="#/lesson/new">New lesson</a></div>
-      <p class="muted">Your British Academy of Fashion Design notebook: what you learned in each lesson, with photos, handouts and the techniques it covers.</p>
+      <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: add notes, photos, handouts, links and things to practise to it one at a time.</p>
       ${lessons.length ? `
       <div class="filters">
-        <input id="c-q" type="search" placeholder="Search notes…" value="${esc(courseFilter.q)}" aria-label="Search lessons">
+        <input id="c-q" type="search" placeholder="Search lessons and notes…" value="${esc(courseFilter.q)}" aria-label="Search lessons">
         <select id="c-module" aria-label="Filter by module"><option value="">All modules</option>${options(modules, courseFilter.module)}</select>
       </div>` : ''}
       <div id="lessons"></div>`;
@@ -740,22 +763,24 @@
     const paint = () => {
       const q = courseFilter.q.toLowerCase();
       const shown = lessons.filter((l) => (!courseFilter.module || (l.module || 'No module') === courseFilter.module) &&
-        (!q || [l.title, l.notes, l.module, ...l.todos.map((t) => t.text)].join(' ').toLowerCase().includes(q)));
+        (!q || [l.title, l.module, ...l.entries.map(entryText)].join(' ').toLowerCase().includes(q)));
       const box = $('#lessons');
       if (!lessons.length) {
-        box.innerHTML = `<div class="empty"><p>No lessons yet.</p><p>After your next class, add what you learned. Photos of the demo or your sample are enough to start.</p></div>`;
+        box.innerHTML = `<div class="empty"><p>No lessons yet.</p><p>Make a folder for your next class, then add things to it as you go.</p></div>`;
         return;
       }
       if (!shown.length) { box.innerHTML = '<div class="empty">Nothing matches. Try another search or module.</div>'; return; }
       box.innerHTML = moduleOrder(shown).map((m) => {
         const list = shown.filter((l) => (l.module || 'No module') === m).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
         return `<h2>${esc(m)}</h2><ul class="lesson-list">${list.map((l) => {
-          const open = l.todos.filter((t) => !t.done).length;
+          const n = (k) => l.entries.filter((e) => e.kind === k).length;
+          const open = l.entries.filter((e) => e.kind === 'todo' && !e.done).length;
           const meta = [fmtDate(l.date),
-            l.photos.length && `${l.photos.length} photo${l.photos.length > 1 ? 's' : ''}`,
-            l.files.length && `${l.files.length} file${l.files.length > 1 ? 's' : ''}`,
+            `${l.entries.length} item${l.entries.length === 1 ? '' : 's'}`,
+            n('photo') && `${n('photo')} photo${n('photo') > 1 ? 's' : ''}`,
+            n('file') && `${n('file')} file${n('file') > 1 ? 's' : ''}`,
             open && `${open} to practise`].filter(Boolean).join(' · ');
-          return `<li><a href="#/lesson/${l.id}"><span class="lesson-title">${esc(l.title || 'Untitled lesson')}</span>
+          return `<li><a href="#/lesson/${l.id}"><span class="lesson-title">📁 ${esc(l.title || 'Untitled lesson')}</span>
             <span class="small muted">${esc(meta)}</span>
             ${l.techniques.length ? `<span class="small">${l.techniques.filter((t) => TECH[t]).map((t) => `<span class="chip">${esc(TECH[t].name)}</span>`).join(' ')}</span>` : ''}</a></li>`;
         }).join('')}</ul>`;
@@ -766,50 +791,148 @@
     if ($('#c-module')) $('#c-module').onchange = (e) => { courseFilter.module = e.target.value; paint(); };
   }
 
+  // A lesson folder: its details at the top, then every entry, then buttons to add more.
   async function viewLesson(id) {
-    const l = await db.get('lessons', id);
-    if (!l) return notFound('Lesson');
-    const pics = await Promise.all(l.photos.map(async (b, i) =>
-      `<button type="button" class="photo lesson-pic" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>`));
-    app.innerHTML = `
-      <p class="small"><a href="#/course">← Course</a></p>
-      <div class="row spread">
-        <h1>${esc(l.title || 'Untitled lesson')}</h1>
-        <a class="btn" href="#/lesson/${l.id}/edit">Edit</a>
-      </div>
-      <p class="muted">${esc([l.module, fmtDate(l.date)].filter(Boolean).join(' · '))}</p>
-      ${l.techniques.length ? `<p>${l.techniques.filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join(' ')}</p>` : ''}
-      ${l.notes ? `<h2>Notes</h2><p class="notes">${esc(l.notes)}</p>` : ''}
-      ${l.todos.length ? `<h2>To practise</h2><ul class="todos">${l.todos.map((t, i) => `
-        <li><label><input type="checkbox" data-i="${i}"${t.done ? ' checked' : ''}> ${esc(t.text)}</label></li>`).join('')}</ul>` : ''}
-      ${pics.length ? `<h2>Photos</h2><div class="photos">${pics.join('')}</div>` : ''}
-      ${l.files.length ? `<h2>Files</h2><ul class="files">${l.files.map((f) => `
-        <li><a href="${urlFor(f.blob)}" target="_blank" rel="noopener" download="${esc(f.name)}">${esc(f.name)}</a></li>`).join('')}</ul>` : ''}`;
+    const raw = await db.get('lessons', id);
+    if (!raw) return notFound('Lesson');
+    const l = normLesson(raw);
+    if (!raw.entries) await db.put('lessons', l); // finish converting an older lesson
+    let editing = null; // entry id being edited, or 'new:<kind>'
+    const save = async () => { l.updated = Date.now(); await db.put('lessons', l); };
 
-    $$('.todos input').forEach((cb) => { cb.onchange = async () => {
-      l.todos[cb.dataset.i].done = cb.checked;
-      await db.put('lessons', l);
-    }; });
-    $$('.lesson-pic').forEach((btn) => { btn.onclick = () => {
-      openLightbox(urlFor(l.photos[btn.dataset.i]), l.title || 'Lesson photo');
-    }; });
+    const entryView = async (e) => {
+      const actions = `<div class="entry-actions small">
+        <button type="button" class="link" data-edit="${e.id}">Edit</button>
+        <button type="button" class="link" data-del="${e.id}">Delete</button></div>`;
+      const when = `<span class="small muted">${ENTRY_KINDS[e.kind]} · ${new Date(e.created).toLocaleDateString()}</span>`;
+      if (e.kind === 'note') return `${when}${e.title ? `<h3>${esc(e.title)}</h3>` : ''}<p class="notes">${esc(e.text)}</p>${actions}`;
+      if (e.kind === 'photo') return `${when}<button type="button" class="lesson-pic" data-zoom="${e.id}"><img src="${await thumbOf(e.blob)}" alt="${esc(e.caption)}"></button>
+        ${e.caption ? `<p>${esc(e.caption)}</p>` : ''}${actions}`;
+      if (e.kind === 'file') return `${when}<p><a href="${urlFor(e.blob)}" target="_blank" rel="noopener" download="${esc(e.name)}">📄 ${esc(e.name)}</a></p>
+        ${e.caption ? `<p>${esc(e.caption)}</p>` : ''}${actions}`;
+      if (e.kind === 'link') return `${when}<p><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.caption || siteOf(e.url))} ↗</a></p>${actions}`;
+      return `<label class="todo"><input type="checkbox" data-done="${e.id}"${e.done ? ' checked' : ''}> ${esc(e.text)}</label>${actions}`;
+    };
+
+    // The form for adding or editing one entry. Photos and files pick their file when added.
+    const entryForm = (kind, e = {}) => {
+      const isNew = !e.id;
+      const fields = {
+        note: `<label for="e-title">Heading (optional)</label><input id="e-title" value="${esc(e.title)}" placeholder="e.g. Tutor's tip on darts">
+               <label for="e-text">Note</label><textarea id="e-text">${esc(e.text)}</textarea>`,
+        photo: `${isNew ? '<label>Photos</label><input type="file" accept="image/*" multiple id="e-file">' : ''}
+                <label for="e-caption">Caption (optional)</label><input id="e-caption" value="${esc(e.caption)}">`,
+        file: `${isNew ? '<label>Files (handouts, worksheets, PDFs)</label><input type="file" multiple id="e-file">' : ''}
+               <label for="e-caption">Description (optional)</label><input id="e-caption" value="${esc(e.caption)}">`,
+        link: `<label for="e-url">Link</label><input id="e-url" type="url" value="${esc(e.url)}" placeholder="https://…">
+               <label for="e-caption">Title (optional)</label><input id="e-caption" value="${esc(e.caption)}">`,
+        todo: `<label for="e-text">To practise</label><input id="e-text" value="${esc(e.text)}" placeholder="e.g. Redraft the back bodice at home">`,
+      }[kind];
+      return `<div class="entry entry-form">${fields}
+        <div class="row" style="margin-top:10px"><button type="button" class="primary" id="e-save">${isNew ? 'Add' : 'Save'}</button>
+        <button type="button" id="e-cancel">Cancel</button></div></div>`;
+    };
+
+    const paint = async () => {
+      const sorted = [...l.entries].sort((a, b) => b.created - a.created);
+      const cards = await Promise.all(sorted.map(async (e) => (editing === e.id
+        ? entryForm(e.kind, e) : `<div class="entry entry-${e.kind}">${await entryView(e)}</div>`)));
+      const adding = editing?.startsWith('new:') ? editing.slice(4) : null;
+      app.innerHTML = `
+        <p class="small"><a href="#/course">← Course</a></p>
+        <div class="row spread">
+          <h1>📁 ${esc(l.title || 'Untitled lesson')}</h1>
+          <a class="btn" href="#/lesson/${l.id}/edit">Edit lesson</a>
+        </div>
+        <p class="muted">${esc([l.module, fmtDate(l.date)].filter(Boolean).join(' · '))}</p>
+        ${l.techniques.length ? `<p>${l.techniques.filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join(' ')}</p>` : ''}
+        <div class="add-bar"><span class="small muted">Add:</span>
+          ${Object.entries(ENTRY_KINDS).map(([k, label]) => `<button type="button" data-add="${k}"${adding === k ? ' class="primary"' : ''}>+ ${label}</button>`).join('')}
+        </div>
+        ${adding ? entryForm(adding) : ''}
+        <div class="entries">${cards.join('') || '<div class="empty">This folder is empty. Add a note, photo or handout above.</div>'}</div>`;
+      wire();
+      const first = $('.entry-form input:not([type=file]), .entry-form textarea');
+      if (first) first.focus();
+    };
+
+    const wire = () => {
+      $$('[data-add]').forEach((b) => { b.onclick = () => { editing = `new:${b.dataset.add}`; paint(); }; });
+      $$('[data-edit]').forEach((b) => { b.onclick = () => { editing = b.dataset.edit; paint(); }; });
+      $$('[data-del]').forEach((b) => { b.onclick = async () => {
+        if (!confirm('Delete this item from the lesson?')) return;
+        l.entries = l.entries.filter((e) => e.id !== b.dataset.del);
+        await save(); paint();
+      }; });
+      $$('[data-done]').forEach((cb) => { cb.onchange = async () => {
+        l.entries.find((e) => e.id === cb.dataset.done).done = cb.checked;
+        await save();
+      }; });
+      $$('[data-zoom]').forEach((b) => { b.onclick = () => {
+        const e = l.entries.find((x) => x.id === b.dataset.zoom);
+        openLightbox(urlFor(e.blob), e.caption || l.title || 'Lesson photo');
+      }; });
+      if (!$('#e-save')) return;
+      $('#e-cancel').onclick = () => { editing = null; paint(); };
+      $('#e-save').onclick = async () => {
+        const val = (sel) => ($(sel) ? $(sel).value.trim() : '');
+        try {
+          if (editing.startsWith('new:')) {
+            const kind = editing.slice(4);
+            const base = { kind, created: Date.now() };
+            if (kind === 'note') {
+              if (!val('#e-text')) return $('#e-text').focus();
+              l.entries.push({ ...base, id: uid(), title: val('#e-title'), text: val('#e-text') });
+            } else if (kind === 'todo') {
+              if (!val('#e-text')) return $('#e-text').focus();
+              l.entries.push({ ...base, id: uid(), text: val('#e-text'), done: false });
+            } else if (kind === 'link') {
+              let url = val('#e-url');
+              if (!url) return $('#e-url').focus();
+              if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+              l.entries.push({ ...base, id: uid(), url, caption: val('#e-caption') });
+            } else {
+              const picked = [...$('#e-file').files];
+              if (!picked.length) return $('#e-file').click();
+              for (const f of picked) {
+                // Photos are shrunk; files are copied so they still open after a reload.
+                const blob = kind === 'photo' ? await shrink(f) : new Blob([await f.arrayBuffer()], { type: f.type });
+                l.entries.push({ ...base, id: uid(), blob, caption: val('#e-caption'), ...(kind === 'file' ? { name: f.name } : {}) });
+              }
+              navigator.storage?.persist?.().catch(() => {});
+            }
+          } else {
+            const e = l.entries.find((x) => x.id === editing);
+            if (e.kind === 'note') Object.assign(e, { title: val('#e-title'), text: val('#e-text') });
+            else if (e.kind === 'todo') e.text = val('#e-text') || e.text;
+            else if (e.kind === 'link') Object.assign(e, { url: val('#e-url') || e.url, caption: val('#e-caption') });
+            else e.caption = val('#e-caption');
+          }
+          await save();
+          editing = null;
+          paint();
+        } catch (err) {
+          alert(`Couldn't save that: ${err.message || err}. Check there's space on this device.`);
+        }
+      };
+    };
+    paint();
   }
 
+  // Create or edit a lesson folder's details (the contents are added inside the folder).
   async function viewLessonForm(id) {
-    const existing = id ? await db.get('lessons', id) : null;
-    if (id && !existing) return notFound('Lesson');
-    const all = await db.all('lessons');
-    const l = existing || { id: uid(), module: all.length ? moduleOrder(all)[0] : '', title: '', date: today(), notes: '',
-      photos: [], files: [], techniques: [], todos: [] };
-    let photos = [...l.photos];
-    let files = [...l.files];
-    let todos = l.todos.map((t) => ({ ...t }));
+    const raw = id ? await db.get('lessons', id) : null;
+    if (id && !raw) return notFound('Lesson');
+    const all = await allLessons();
+    const l = raw ? normLesson(raw) : { id: uid(), module: all.length ? moduleOrder(all)[0] : '', title: '', date: today(),
+      techniques: [], entries: [] };
+    if (l.module === 'No module') l.module = '';
     const modules = moduleOrder(all).filter((m) => m !== 'No module');
-    const back = existing ? `#/lesson/${l.id}` : '#/course';
+    const back = raw ? `#/lesson/${l.id}` : '#/course';
 
     app.innerHTML = `
       <p class="small"><a href="${back}">← Cancel</a></p>
-      <h1>${existing ? 'Edit lesson' : 'New lesson'}</h1>
+      <h1>${raw ? 'Edit lesson' : 'New lesson'}</h1>
       <label for="l-title">Lesson title</label>
       <input id="l-title" value="${esc(l.title)}" placeholder="e.g. Bodice block drafting">
       <div class="row">
@@ -818,85 +941,31 @@
           <datalist id="l-modules">${modules.map((m) => `<option value="${esc(m)}">`).join('')}</datalist></div>
         <div><label for="l-date">Date</label><input id="l-date" type="date" value="${esc(l.date)}"></div>
       </div>
-      <label for="l-notes">What I learned</label>
-      <textarea id="l-notes" placeholder="In your own words: the method, tips from the tutor, mistakes to avoid…">${esc(l.notes)}</textarea>
-
       <label>Techniques covered</label>
       <div class="tech-picks">${TECHNIQUES.map((t) => `
         <label class="chip pick"><input type="checkbox" value="${t.id}"${l.techniques.includes(t.id) ? ' checked' : ''}> ${esc(t.name)}</label>`).join('')}</div>
-
-      <label>To practise</label>
-      <ul class="todos" id="l-todos"></ul>
-      <div class="row"><input id="l-todo" placeholder="e.g. Redraft the back bodice at home" style="flex:1 1 240px">
-        <button type="button" id="l-todo-add">Add</button></div>
-
-      <label>Photos</label>
-      <label class="btn">Add photos…<input type="file" accept="image/*" multiple id="l-photos" hidden></label>
-      <div class="photos" id="l-previews"></div>
-
-      <label>Files (handouts, worksheets)</label>
-      <label class="btn">Add files…<input type="file" multiple id="l-files" hidden></label>
-      <ul class="files" id="l-filelist"></ul>
-
       <div class="row" style="margin-top:20px">
-        <button class="primary" id="l-save">Save lesson</button>
+        <button class="primary" id="l-save">${raw ? 'Save' : 'Create folder'}</button>
         <a class="btn" href="${back}">Cancel</a>
-        ${existing ? '<button type="button" class="danger" id="l-del">Delete lesson</button>' : ''}
+        ${raw ? '<button type="button" class="danger" id="l-del">Delete lesson</button>' : ''}
       </div>`;
-
-    const paintTodos = () => {
-      $('#l-todos').innerHTML = todos.map((t, i) => `<li><label><input type="checkbox" data-i="${i}"${t.done ? ' checked' : ''}> ${esc(t.text)}</label>
-        <button type="button" class="link small" data-rm="${i}">Remove</button></li>`).join('');
-      $$('#l-todos input').forEach((cb) => { cb.onchange = () => { todos[cb.dataset.i].done = cb.checked; }; });
-      $$('#l-todos [data-rm]').forEach((b) => { b.onclick = () => { todos.splice(b.dataset.rm, 1); paintTodos(); }; });
-    };
-    const paintPhotos = async () => {
-      $('#l-previews').innerHTML = (await Promise.all(photos.map(async (b, i) => `
-        <div class="photo"><img src="${await thumbOf(b)}" alt=""><button type="button" class="link small" data-rm="${i}">Remove</button></div>`))).join('');
-      $$('#l-previews [data-rm]').forEach((b) => { b.onclick = () => { photos.splice(b.dataset.rm, 1); paintPhotos(); }; });
-    };
-    const paintFiles = () => {
-      $('#l-filelist').innerHTML = files.map((f, i) => `<li>${esc(f.name)} <button type="button" class="link small" data-rm="${i}">Remove</button></li>`).join('');
-      $$('#l-filelist [data-rm]').forEach((b) => { b.onclick = () => { files.splice(b.dataset.rm, 1); paintFiles(); }; });
-    };
-    paintTodos(); paintPhotos(); paintFiles();
-
-    const addTodo = () => {
-      const text = $('#l-todo').value.trim();
-      if (!text) return;
-      todos.push({ text, done: false });
-      $('#l-todo').value = '';
-      paintTodos();
-    };
-    $('#l-todo-add').onclick = addTodo;
-    $('#l-todo').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addTodo(); } };
-    $('#l-photos').onchange = async (e) => { photos = photos.concat(await Promise.all([...e.target.files].map(shrink))); paintPhotos(); };
-    $('#l-files').onchange = async (e) => {
-      // Copy the bytes so the file still opens after a reload (see the PDF note above).
-      const added = await Promise.all([...e.target.files].map(async (f) => ({ name: f.name, blob: new Blob([await f.arrayBuffer()], { type: f.type }) })));
-      files = files.concat(added);
-      paintFiles();
-    };
 
     $('#l-save').onclick = async () => {
       const record = { ...l,
         title: $('#l-title').value.trim(),
         module: $('#l-module').value.trim(),
         date: $('#l-date').value,
-        notes: $('#l-notes').value.trim(),
         techniques: $$('.tech-picks input:checked').map((c) => c.value),
-        todos, photos, files,
         created: l.created || Date.now(), updated: Date.now() };
       try {
         await db.put('lessons', record);
-        navigator.storage?.persist?.().catch(() => {});
         location.hash = `#/lesson/${record.id}`;
       } catch (err) {
         alert(`Couldn't save this lesson: ${err.message || err}. Check there's space on this device.`);
       }
     };
     if ($('#l-del')) $('#l-del').onclick = async () => {
-      if (!confirm('Delete this lesson, its photos and files?')) return;
+      if (!confirm(`Delete this lesson and all ${l.entries.length} item(s) in it?`)) return;
       await tx('lessons', 'readwrite', (s) => s.delete(l.id));
       location.hash = '#/course';
     };
@@ -1188,9 +1257,8 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       { id: p.id, garmentId: p.garmentId, data: await blobToDataUrl(p.blob) })));
     const backup = { app: 'fashion-study', version: 1, exported: new Date().toISOString(),
       garments: await db.all('garments'), photos, cardUser: await db.all('cardUser'),
-      lessons: await Promise.all((await db.all('lessons')).map(async (l) => ({ ...l,
-        photos: await Promise.all(l.photos.map(blobToDataUrl)),
-        files: await Promise.all(l.files.map(async (f) => ({ name: f.name, data: await blobToDataUrl(f.blob) }))) }))) };
+      lessons: await Promise.all((await allLessons()).map(async (l) => ({ ...l,
+        entries: await Promise.all(l.entries.map(async ({ blob, ...e }) => (blob ? { ...e, data: await blobToDataUrl(blob) } : e))) }))) };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: 'application/json' }));
     a.download = `fashion-study-backup-${backup.exported.slice(0, 10)}.json`;
@@ -1206,8 +1274,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       if (!confirm(`Import ${backup.garments.length} garment(s) and ${(backup.lessons || []).length} lesson(s)? Items already here with the same id will be replaced; nothing else is removed.`)) return;
       const photos = (backup.photos || []).map((p) => ({ id: p.id, garmentId: p.garmentId, blob: dataUrlToBlob(p.data) }));
       const lessons = (backup.lessons || []).map((l) => ({ ...l,
-        photos: l.photos.map(dataUrlToBlob),
-        files: l.files.map((f) => ({ name: f.name, blob: dataUrlToBlob(f.data) })) }));
+        entries: (l.entries || []).map(({ data, ...e }) => (data ? { ...e, blob: dataUrlToBlob(data) } : e)) }));
       await tx(['garments', 'photos', 'cardUser', 'lessons'], 'readwrite', (gs, ps, cs, ls) => {
         backup.garments.forEach((g) => gs.put(g));
         photos.forEach((p) => ps.put(p));
