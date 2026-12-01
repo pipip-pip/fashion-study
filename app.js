@@ -646,7 +646,7 @@
       <h2>Learned at BAFD</h2>
       ${lessons.length ? `<ul class="lesson-list">${lessons.map((l) => `<li><a href="#/lesson/${l.id}">
         <span class="lesson-title">${esc(l.title || 'Untitled lesson')}</span>
-        <span class="small muted">${esc([l.module, fmtDate(l.date)].filter(Boolean).join(' · '))}</span></a></li>`).join('')}</ul>`
+        <span class="small muted">${esc(fmtDate(l.date))}</span></a></li>`).join('')}</ul>`
         : '<p class="muted">No course lessons tagged with this yet. Tag it on a lesson in Course and it\'ll show up here.</p>'}
 
       <h2>Garments that use it</h2>
@@ -716,7 +716,7 @@
    *   link  { url, caption }       todo  { text, done }
    */
 
-  const courseFilter = { module: '', q: '' };
+  const courseFilter = { q: '' };
   const fmtDate = (d) => (d ? new Date(d + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
   const today = () => new Date().toISOString().slice(0, 10);
   const ENTRY_KINDS = { note: 'Note', photo: 'Photo', file: 'File', link: 'Link', todo: 'To practise' };
@@ -739,40 +739,27 @@
   const allLessons = async () => (await db.all('lessons')).map(normLesson);
   const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url].filter(Boolean).join(' ');
 
-  // Modules ordered by their most recent lesson, so the current module is on top.
-  function moduleOrder(lessons) {
-    const last = {};
-    lessons.forEach((l) => { const m = l.module || 'No module'; if (!(m in last) || (l.date || '') > last[m]) last[m] = l.date || ''; });
-    return Object.keys(last).sort((a, b) => last[b].localeCompare(last[a]));
-  }
-
   async function viewCourse() {
-    const lessons = await allLessons();
-    const modules = moduleOrder(lessons);
-    if (courseFilter.module && !modules.includes(courseFilter.module)) courseFilter.module = '';
+    const lessons = (await allLessons()).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0));
     app.innerHTML = `
       <div class="row spread"><h1>Course</h1><a class="btn primary" href="#/lesson/new">New lesson</a></div>
       <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: add notes, photos, handouts, links and things to practise to it one at a time.</p>
       ${lessons.length ? `
       <div class="filters">
         <input id="c-q" type="search" placeholder="Search lessons and notes…" value="${esc(courseFilter.q)}" aria-label="Search lessons">
-        <select id="c-module" aria-label="Filter by module"><option value="">All modules</option>${options(modules, courseFilter.module)}</select>
       </div>` : ''}
       <div id="lessons"></div>`;
 
     const paint = () => {
       const q = courseFilter.q.toLowerCase();
-      const shown = lessons.filter((l) => (!courseFilter.module || (l.module || 'No module') === courseFilter.module) &&
-        (!q || [l.title, l.module, ...l.entries.map(entryText)].join(' ').toLowerCase().includes(q)));
+      const shown = lessons.filter((l) => !q || [l.title, ...l.entries.map(entryText)].join(' ').toLowerCase().includes(q));
       const box = $('#lessons');
       if (!lessons.length) {
         box.innerHTML = `<div class="empty"><p>No lessons yet.</p><p>Make a folder for your next class, then add things to it as you go.</p></div>`;
         return;
       }
-      if (!shown.length) { box.innerHTML = '<div class="empty">Nothing matches. Try another search or module.</div>'; return; }
-      box.innerHTML = moduleOrder(shown).map((m) => {
-        const list = shown.filter((l) => (l.module || 'No module') === m).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-        return `<h2>${esc(m)}</h2><ul class="lesson-list">${list.map((l) => {
+      if (!shown.length) { box.innerHTML = '<div class="empty">Nothing matches. Try another search.</div>'; return; }
+      box.innerHTML = `<ul class="lesson-list">${shown.map((l) => {
           const n = (k) => l.entries.filter((e) => e.kind === k).length;
           const open = l.entries.filter((e) => e.kind === 'todo' && !e.done).length;
           const meta = [fmtDate(l.date),
@@ -784,11 +771,9 @@
             <span class="small muted">${esc(meta)}</span>
             ${l.techniques.length ? `<span class="small">${l.techniques.filter((t) => TECH[t]).map((t) => `<span class="chip">${esc(TECH[t].name)}</span>`).join(' ')}</span>` : ''}</a></li>`;
         }).join('')}</ul>`;
-      }).join('');
     };
     paint();
     if ($('#c-q')) $('#c-q').oninput = (e) => { courseFilter.q = e.target.value; paint(); };
-    if ($('#c-module')) $('#c-module').onchange = (e) => { courseFilter.module = e.target.value; paint(); };
   }
 
   // A lesson folder: its details at the top, then every entry, then buttons to add more.
@@ -844,7 +829,7 @@
           <h1>📁 ${esc(l.title || 'Untitled lesson')}</h1>
           <a class="btn" href="#/lesson/${l.id}/edit">Edit lesson</a>
         </div>
-        <p class="muted">${esc([l.module, fmtDate(l.date)].filter(Boolean).join(' · '))}</p>
+        <p class="muted">${esc(fmtDate(l.date))}</p>
         ${l.techniques.length ? `<p>${l.techniques.filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join(' ')}</p>` : ''}
         <div class="add-bar"><span class="small muted">Add:</span>
           ${Object.entries(ENTRY_KINDS).map(([k, label]) => `<button type="button" data-add="${k}"${adding === k ? ' class="primary"' : ''}>+ ${label}</button>`).join('')}
@@ -923,11 +908,7 @@
   async function viewLessonForm(id) {
     const raw = id ? await db.get('lessons', id) : null;
     if (id && !raw) return notFound('Lesson');
-    const all = await allLessons();
-    const l = raw ? normLesson(raw) : { id: uid(), module: all.length ? moduleOrder(all)[0] : '', title: '', date: today(),
-      techniques: [], entries: [] };
-    if (l.module === 'No module') l.module = '';
-    const modules = moduleOrder(all).filter((m) => m !== 'No module');
+    const l = raw ? normLesson(raw) : { id: uid(), title: '', date: today(), techniques: [], entries: [] };
     const back = raw ? `#/lesson/${l.id}` : '#/course';
 
     app.innerHTML = `
@@ -935,12 +916,7 @@
       <h1>${raw ? 'Edit lesson' : 'New lesson'}</h1>
       <label for="l-title">Lesson title</label>
       <input id="l-title" value="${esc(l.title)}" placeholder="e.g. Bodice block drafting">
-      <div class="row">
-        <div style="flex:1 1 240px"><label for="l-module">Module</label>
-          <input id="l-module" list="l-modules" value="${esc(l.module)}" placeholder="e.g. Module 3 · Pattern Cutting">
-          <datalist id="l-modules">${modules.map((m) => `<option value="${esc(m)}">`).join('')}</datalist></div>
-        <div><label for="l-date">Date</label><input id="l-date" type="date" value="${esc(l.date)}"></div>
-      </div>
+      <label for="l-date">Date</label><input id="l-date" type="date" value="${esc(l.date)}" style="max-width:220px">
       <label>Techniques covered</label>
       <div class="tech-picks">${TECHNIQUES.map((t) => `
         <label class="chip pick"><input type="checkbox" value="${t.id}"${l.techniques.includes(t.id) ? ' checked' : ''}> ${esc(t.name)}</label>`).join('')}</div>
@@ -953,7 +929,6 @@
     $('#l-save').onclick = async () => {
       const record = { ...l,
         title: $('#l-title').value.trim(),
-        module: $('#l-module').value.trim(),
         date: $('#l-date').value,
         techniques: $$('.tech-picks input:checked').map((c) => c.value),
         created: l.created || Date.now(), updated: Date.now() };
