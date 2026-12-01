@@ -415,3 +415,15 @@ button.lesson-pic { padding: 0; border: 0; background: none; cursor: zoom-in; }
 .entry-form { border-color: var(--ink); }
 .entry-form label:first-child { margin-top: 0; }
 label.todo { margin: 0; font-family: inherit; font-size: inherit; letter-spacing: normal; color: inherit; cursor: pointer; }
+
+/* Lesson textbook */
+.seg { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 16px; }
+.upload-pics { display: flex; flex-wrap: wrap; gap: 8px; }
+.upload-pics img { height: 120px; width: auto; display: block; }
+.upload-links { margin: 0; padding-left: 18px; }
+.textbook h3 { margin-top: 26px; }
+.textbook h3:first-child { margin-top: 4px; }
+.textbook figure { margin: 14px 0; }
+.textbook figure img { max-width: 100%; max-height: 420px; display: block; }
+.textbook figcaption { font-size: .85rem; opacity: .7; margin-top: 4px; }
+.textbook.writing { opacity: .85; }

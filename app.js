@@ -719,7 +719,6 @@
   const courseFilter = { q: '' };
   const fmtDate = (d) => (d ? new Date(d + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
   const today = () => new Date().toISOString().slice(0, 10);
-  const ENTRY_KINDS = { note: 'Note', photo: 'Photo', file: 'File', link: 'Link', todo: 'To practise' };
 
   // Lessons saved before folders had notes/photos/files/todos fields: turn those into entries.
   function entriesOf(l) {
@@ -737,13 +736,13 @@
     return { ...rest, techniques: l.techniques || [], entries: entriesOf(l) };
   }
   const allLessons = async () => (await db.all('lessons')).map(normLesson);
-  const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url].filter(Boolean).join(' ');
+  const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url, ...(e.links || [])].filter(Boolean).join(' ');
 
   async function viewCourse() {
     const lessons = (await allLessons()).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0));
     app.innerHTML = `
       <div class="row spread"><h1>Course</h1><a class="btn primary" href="#/lesson/new">New lesson</a></div>
-      <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: add notes, photos, handouts, links and things to practise to it one at a time.</p>
+      <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: drop in photos, links and rough notes from class, and Claude turns them into a textbook page for that lesson.</p>
       ${lessons.length ? `
       <div class="filters">
         <input id="c-q" type="search" placeholder="Search lessons and notes…" value="${esc(courseFilter.q)}" aria-label="Search lessons">
@@ -752,21 +751,19 @@
 
     const paint = () => {
       const q = courseFilter.q.toLowerCase();
-      const shown = lessons.filter((l) => !q || [l.title, ...l.entries.map(entryText)].join(' ').toLowerCase().includes(q));
+      const shown = lessons.filter((l) => !q || [l.title, l.textbook?.text, ...l.entries.map(entryText)].join(' ').toLowerCase().includes(q));
       const box = $('#lessons');
       if (!lessons.length) {
-        box.innerHTML = `<div class="empty"><p>No lessons yet.</p><p>Make a folder for your next class, then add things to it as you go.</p></div>`;
+        box.innerHTML = `<div class="empty"><p>No lessons yet.</p><p>Make a folder for your next class, then add photos and notes to it as you go.</p></div>`;
         return;
       }
       if (!shown.length) { box.innerHTML = '<div class="empty">Nothing matches. Try another search.</div>'; return; }
       box.innerHTML = `<ul class="lesson-list">${shown.map((l) => {
-          const n = (k) => l.entries.filter((e) => e.kind === k).length;
-          const open = l.entries.filter((e) => e.kind === 'todo' && !e.done).length;
+          const pics = lessonPhotos(l).length;
           const meta = [fmtDate(l.date),
-            `${l.entries.length} item${l.entries.length === 1 ? '' : 's'}`,
-            n('photo') && `${n('photo')} photo${n('photo') > 1 ? 's' : ''}`,
-            n('file') && `${n('file')} file${n('file') > 1 ? 's' : ''}`,
-            open && `${open} to practise`].filter(Boolean).join(' · ');
+            `${l.entries.length} upload${l.entries.length === 1 ? '' : 's'}`,
+            pics && `${pics} photo${pics > 1 ? 's' : ''}`,
+            l.textbook ? '📖 textbook page' : ''].filter(Boolean).join(' · ');
           return `<li><a href="#/lesson/${l.id}"><span class="lesson-title">📁 ${esc(l.title || 'Untitled lesson')}</span>
             <span class="small muted">${esc(meta)}</span>
             ${l.techniques.length ? `<span class="small">${l.techniques.filter((t) => TECH[t]).map((t) => `<span class="chip">${esc(TECH[t].name)}</span>`).join(' ')}</span>` : ''}</a></li>`;
@@ -776,53 +773,178 @@
     if ($('#c-q')) $('#c-q').oninput = (e) => { courseFilter.q = e.target.value; paint(); };
   }
 
-  // A lesson folder: its details at the top, then every entry, then buttons to add more.
+  /* A lesson folder works like this:
+   *   1. You add uploads: each one is any mix of photos, links and a note ({ kind: 'upload', photos, links, text }).
+   *   2. Claude turns all of them into the lesson's textbook page (l.textbook), laid out like a Skills card,
+   *      filling in the explanations your notes skip. Your photos appear in it as figures.
+   * Entries from the older one-kind-at-a-time folders still show under "What I uploaded". */
+
+  const TEXTBOOK_SYSTEM = `You are an expert garment-construction and patternmaking tutor writing a personal textbook page for a student at the British Academy of Fashion Design.
+You'll get everything the student saved from one lesson: photos (numbered), links, and their own rough notes. Turn it into one clear, well-organised textbook page they can study from later.
+
+Rules:
+- Base the page on what they uploaded, and fill in what their notes skip: explain terms, give the reasons behind each step, add standard measurements, tolerances or tips a tutor would mention. Keep additions accurate and standard; if their notes and standard practice differ, follow their notes and briefly mention the common alternative.
+- Don't invent things that happened in class. If something in a photo or note is unclear, say so in "Questions to ask my tutor".
+- You can't open the links; use the URL and any note beside it to say what each is likely for.
+- Put a photo in the page by writing [[photo N]] on its own line, right where it helps (N is the photo number). Use each photo at most once, and only where it's relevant.
+- Write in plain British English, second person ("you"), warm but concise.
+
+Use exactly this Markdown structure (skip a section only if there's truly nothing for it):
+## What this lesson covered
+## Key terms
+(bulleted: **term**: meaning)
+## Step by step
+(numbered steps; one action per step, with the why in a short clause)
+## Tutor's tips and key points
+## Common mistakes
+## Fabrics and tools
+## Practise next
+(bulleted, small concrete exercises)
+## Questions to ask my tutor
+## References
+(the links, each as a bullet: [title](url) – what it's for)`;
+
+  // A tiny Markdown renderer for textbook pages: headings, lists, bold, links, photo figures.
+  function renderTextbook(md, photoUrls) {
+    const inline = (s) => esc(s)
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1 ↗</a>');
+    const out = [];
+    let list = null;
+    let para = [];
+    const flushPara = () => { if (para.length) out.push(`<p>${para.map(inline).join(' ')}</p>`); para = []; };
+    const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join('')}</${list.tag}>`); list = null; };
+    for (const raw of md.split('\n')) {
+      const line = raw.trim();
+      let m;
+      if (!line) { flushPara(); flushList(); continue; }
+      if ((m = line.match(/^\[\[photo (\d+)\]\]$/i))) {
+        flushPara(); flushList();
+        const src = photoUrls[Number(m[1]) - 1];
+        if (src) out.push(`<figure><button type="button" class="lesson-pic" data-fig="${Number(m[1]) - 1}"><img src="${src}" alt="Photo ${m[1]}"></button><figcaption>Photo ${m[1]}</figcaption></figure>`);
+        continue;
+      }
+      if ((m = line.match(/^(#{2,4})\s+(.+)$/))) { flushPara(); flushList(); out.push(`<h3>${inline(m[2])}</h3>`); continue; }
+      if ((m = line.match(/^(?:[-*•]|(\d+)[.)])\s+(.+)$/))) {
+        flushPara();
+        const tag = m[1] ? 'ol' : 'ul';
+        if (list && list.tag !== tag) flushList();
+        list ||= { tag, items: [] };
+        list.items.push(m[2]);
+        continue;
+      }
+      flushList();
+      para.push(line);
+    }
+    flushPara(); flushList();
+    return out.join('\n');
+  }
+
+  // Every photo in the lesson, oldest first, so "photo 3" keeps meaning the same picture.
+  const lessonPhotos = (l) => [...l.entries].sort((a, b) => a.created - b.created)
+    .flatMap((e) => (e.kind === 'upload' ? e.photos || [] : e.kind === 'photo' ? [e.blob] : []));
+  // Changes whenever the uploads do, so we can tell if the textbook is out of date.
+  const uploadsStamp = (l) => l.entries.map((e) => `${e.id}:${e.edited || e.created}`).sort().join('|');
+
+  async function writeTextbook(l, onText) {
+    const client = await claudeClient();
+    const photos = lessonPhotos(l).slice(0, 20);
+    const content = [];
+    for (const [i, b] of photos.entries()) {
+      content.push({ type: 'text', text: `Photo ${i + 1}:` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: b.type || 'image/jpeg', data: await blobToBase64(b) } });
+    }
+    const notes = [...l.entries].sort((a, b) => a.created - b.created).map((e) => {
+      if (e.kind === 'upload') return [e.text, ...(e.links || []).map((u) => `Link: ${u}`)].filter(Boolean).join('\n');
+      if (e.kind === 'link') return `Link: ${e.url}${e.caption ? ` (${e.caption})` : ''}`;
+      if (e.kind === 'note') return [e.title, e.text].filter(Boolean).join('\n');
+      if (e.kind === 'todo') return `To practise: ${e.text}`;
+      if (e.kind === 'file') return `Handout file: ${e.name}${e.caption ? ` (${e.caption})` : ''}`;
+      return e.caption || '';
+    }).filter(Boolean).join('\n\n---\n\n');
+    const techs = l.techniques.filter((t) => TECH[t]).map((t) => TECH[t].name);
+    content.push({ type: 'text', text: `Lesson: ${l.title || 'Untitled'}${l.date ? ` (${l.date})` : ''}
+${techs.length ? `Techniques covered: ${techs.join(', ')}\n` : ''}
+My notes and links:
+${notes || '(no written notes, only photos)'}
+
+Write my textbook page for this lesson.` });
+
+    const stream = client.beta.messages.stream({
+      model: 'claude-opus-5-5',
+      max_tokens: 32000,
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'medium' },
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      system: TEXTBOOK_SYSTEM,
+      messages: [{ role: 'user', content }],
+    });
+    let text = '';
+    stream.on('text', (t) => { text += t; onText(text); });
+    const final = await stream.finalMessage();
+    if (final.stop_reason === 'refusal') throw new Error('Claude declined to write this one. Try different photos or notes.');
+    return replyText(final.content);
+  }
+
   async function viewLesson(id) {
     const raw = await db.get('lessons', id);
     if (!raw) return notFound('Lesson');
     const l = normLesson(raw);
     if (!raw.entries) await db.put('lessons', l); // finish converting an older lesson
-    let editing = null; // entry id being edited, or 'new:<kind>'
+    let editing = null;  // entry id being edited, or 'new'
+    let writing = null;  // streamed textbook text while Claude is writing
+    let tab = l.textbook ? 'book' : 'uploads';
     const save = async () => { l.updated = Date.now(); await db.put('lessons', l); };
 
+    const linkLine = (u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(u))} ↗</a>`;
     const entryView = async (e) => {
       const actions = `<div class="entry-actions small">
-        <button type="button" class="link" data-edit="${e.id}">Edit</button>
+        ${e.kind === 'upload' ? `<button type="button" class="link" data-edit="${e.id}">Edit</button>` : ''}
         <button type="button" class="link" data-del="${e.id}">Delete</button></div>`;
-      const when = `<span class="small muted">${ENTRY_KINDS[e.kind]} · ${new Date(e.created).toLocaleDateString()}</span>`;
+      const when = `<span class="small muted">${new Date(e.created).toLocaleDateString()}</span>`;
+      if (e.kind === 'upload') {
+        const pics = await Promise.all((e.photos || []).map(async (b, i) =>
+          `<button type="button" class="lesson-pic" data-zoom="${e.id}" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>`));
+        return `${when}${pics.length ? `<div class="upload-pics">${pics.join('')}</div>` : ''}
+          ${e.text ? `<p class="notes">${esc(e.text)}</p>` : ''}
+          ${(e.links || []).length ? `<ul class="upload-links">${e.links.map((u) => `<li>${linkLine(u)}</li>`).join('')}</ul>` : ''}${actions}`;
+      }
       if (e.kind === 'note') return `${when}${e.title ? `<h3>${esc(e.title)}</h3>` : ''}<p class="notes">${esc(e.text)}</p>${actions}`;
-      if (e.kind === 'photo') return `${when}<button type="button" class="lesson-pic" data-zoom="${e.id}"><img src="${await thumbOf(e.blob)}" alt="${esc(e.caption)}"></button>
+      if (e.kind === 'photo') return `${when}<div class="upload-pics"><button type="button" class="lesson-pic" data-zoom="${e.id}"><img src="${await thumbOf(e.blob)}" alt=""></button></div>
         ${e.caption ? `<p>${esc(e.caption)}</p>` : ''}${actions}`;
-      if (e.kind === 'file') return `${when}<p><a href="${urlFor(e.blob)}" target="_blank" rel="noopener" download="${esc(e.name)}">📄 ${esc(e.name)}</a></p>
-        ${e.caption ? `<p>${esc(e.caption)}</p>` : ''}${actions}`;
-      if (e.kind === 'link') return `${when}<p><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.caption || siteOf(e.url))} ↗</a></p>${actions}`;
-      return `<label class="todo"><input type="checkbox" data-done="${e.id}"${e.done ? ' checked' : ''}> ${esc(e.text)}</label>${actions}`;
+      if (e.kind === 'file') return `${when}<p><a href="${urlFor(e.blob)}" target="_blank" rel="noopener" download="${esc(e.name)}">📄 ${esc(e.name)}</a></p>${actions}`;
+      if (e.kind === 'link') return `${when}<p>${linkLine(e.url)}</p>${actions}`;
+      return `${when}<p>To practise: ${esc(e.text)}</p>${actions}`;
     };
 
-    // The form for adding or editing one entry. Photos and files pick their file when added.
-    const entryForm = (kind, e = {}) => {
-      const isNew = !e.id;
-      const fields = {
-        note: `<label for="e-title">Heading (optional)</label><input id="e-title" value="${esc(e.title)}" placeholder="e.g. Tutor's tip on darts">
-               <label for="e-text">Note</label><textarea id="e-text">${esc(e.text)}</textarea>`,
-        photo: `${isNew ? '<label>Photos</label><input type="file" accept="image/*" multiple id="e-file">' : ''}
-                <label for="e-caption">Caption (optional)</label><input id="e-caption" value="${esc(e.caption)}">`,
-        file: `${isNew ? '<label>Files (handouts, worksheets, PDFs)</label><input type="file" multiple id="e-file">' : ''}
-               <label for="e-caption">Description (optional)</label><input id="e-caption" value="${esc(e.caption)}">`,
-        link: `<label for="e-url">Link</label><input id="e-url" type="url" value="${esc(e.url)}" placeholder="https://…">
-               <label for="e-caption">Title (optional)</label><input id="e-caption" value="${esc(e.caption)}">`,
-        todo: `<label for="e-text">To practise</label><input id="e-text" value="${esc(e.text)}" placeholder="e.g. Redraft the back bodice at home">`,
-      }[kind];
-      return `<div class="entry entry-form">${fields}
-        <div class="row" style="margin-top:10px"><button type="button" class="primary" id="e-save">${isNew ? 'Add' : 'Save'}</button>
-        <button type="button" id="e-cancel">Cancel</button></div></div>`;
+    // One form for everything: photos, links and a note together.
+    const uploadForm = (e = {}) => `<div class="entry entry-form">
+        <label>Photos${e.id ? ' (adds to the ones already here)' : ''}</label>
+        <input type="file" accept="image/*" multiple id="u-photos">
+        <label for="u-text">Notes</label>
+        <textarea id="u-text" placeholder="Anything: what the tutor said, measurements, what each photo shows, rough bullet points…">${esc(e.text)}</textarea>
+        <label for="u-links">Links (one per line)</label>
+        <textarea id="u-links" rows="3" placeholder="https://…">${esc((e.links || []).join('\n'))}</textarea>
+        ${e.id && (e.photos || []).length ? `<label class="todo small"><input type="checkbox" id="u-clear"> Remove this upload's ${e.photos.length} existing photo(s)</label>` : ''}
+        <div class="row" style="margin-top:10px"><button type="button" class="primary" id="u-save">${e.id ? 'Save' : 'Add to lesson'}</button>
+        <button type="button" id="u-cancel">Cancel</button></div></div>`;
+
+    const textbookHtml = async () => {
+      if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, []) || '<p class="muted">Claude is reading your uploads…</p>'}</div>`;
+      if (!l.textbook) return `<div class="empty"><p>No textbook page yet.</p>
+        <p>${l.entries.length ? 'Your uploads are ready. Write the page and Claude will organise them into a study page, adding the explanations your notes skip.' : 'Add photos, links and notes from the lesson first.'}</p></div>`;
+      const urls = await Promise.all(lessonPhotos(l).map(thumbOf));
+      return `<p class="muted small">Written by AI from your uploads, ${new Date(l.textbook.written).toLocaleDateString()}. Check anything important with your tutor.</p>
+        <div class="card-body textbook">${renderTextbook(l.textbook.text, urls)}</div>`;
     };
 
     const paint = async () => {
       const sorted = [...l.entries].sort((a, b) => b.created - a.created);
       const cards = await Promise.all(sorted.map(async (e) => (editing === e.id
-        ? entryForm(e.kind, e) : `<div class="entry entry-${e.kind}">${await entryView(e)}</div>`)));
-      const adding = editing?.startsWith('new:') ? editing.slice(4) : null;
+        ? uploadForm(e) : `<div class="entry">${await entryView(e)}</div>`)));
+      const stale = l.textbook && l.textbook.stamp !== uploadsStamp(l);
+      const canWrite = l.entries.length && writing === null;
       app.innerHTML = `
         <p class="small"><a href="#/course">← Course</a></p>
         <div class="row spread">
@@ -831,67 +953,70 @@
         </div>
         <p class="muted">${esc(fmtDate(l.date))}</p>
         ${l.techniques.length ? `<p>${l.techniques.filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join(' ')}</p>` : ''}
-        <div class="add-bar"><span class="small muted">Add:</span>
-          ${Object.entries(ENTRY_KINDS).map(([k, label]) => `<button type="button" data-add="${k}"${adding === k ? ' class="primary"' : ''}>+ ${label}</button>`).join('')}
+        <div class="seg" role="tablist">
+          <button type="button" data-view="book"${tab === 'book' ? ' class="primary"' : ''}>Textbook page</button>
+          <button type="button" data-view="uploads"${tab === 'uploads' ? ' class="primary"' : ''}>What I uploaded (${l.entries.length})</button>
         </div>
-        ${adding ? entryForm(adding) : ''}
-        <div class="entries">${cards.join('') || '<div class="empty">This folder is empty. Add a note, photo or handout above.</div>'}</div>`;
+        ${tab === 'book' ? `
+          <div class="row" style="margin:14px 0">
+            ${canWrite ? `<button type="button" class="primary" id="write">${l.textbook ? 'Update from my uploads' : 'Write my textbook page'}</button>` : ''}
+            ${writing !== null ? '<span class="muted small">Writing… this takes a minute or two.</span>' : ''}
+            ${stale && writing === null ? '<span class="small">You\'ve changed your uploads since this was written.</span>' : ''}
+          </div>
+          ${keyHint()}
+          <div id="book">${await textbookHtml()}</div>` : `
+          <div style="margin:14px 0">${editing === 'new' ? uploadForm() : '<button type="button" class="primary" id="add">+ Add photos, links or notes</button>'}</div>
+          <div class="entries">${cards.join('') || '<div class="empty">Nothing here yet. Add photos of the board, your samples, handouts, links and quick notes from class.</div>'}</div>`}`;
       wire();
-      const first = $('.entry-form input:not([type=file]), .entry-form textarea');
-      if (first) first.focus();
     };
 
     const wire = () => {
-      $$('[data-add]').forEach((b) => { b.onclick = () => { editing = `new:${b.dataset.add}`; paint(); }; });
+      $$('[data-view]').forEach((b) => { b.onclick = () => { tab = b.dataset.view; paint(); }; });
+      if ($('#add')) $('#add').onclick = () => { editing = 'new'; paint().then(() => $('#u-text').focus()); };
       $$('[data-edit]').forEach((b) => { b.onclick = () => { editing = b.dataset.edit; paint(); }; });
       $$('[data-del]').forEach((b) => { b.onclick = async () => {
-        if (!confirm('Delete this item from the lesson?')) return;
+        if (!confirm('Delete this upload from the lesson?')) return;
         l.entries = l.entries.filter((e) => e.id !== b.dataset.del);
         await save(); paint();
       }; });
-      $$('[data-done]').forEach((cb) => { cb.onchange = async () => {
-        l.entries.find((e) => e.id === cb.dataset.done).done = cb.checked;
-        await save();
-      }; });
       $$('[data-zoom]').forEach((b) => { b.onclick = () => {
         const e = l.entries.find((x) => x.id === b.dataset.zoom);
-        openLightbox(urlFor(e.blob), e.caption || l.title || 'Lesson photo');
+        openLightbox(urlFor(e.kind === 'upload' ? e.photos[b.dataset.i] : e.blob), l.title || 'Lesson photo');
       }; });
-      if (!$('#e-save')) return;
-      $('#e-cancel').onclick = () => { editing = null; paint(); };
-      $('#e-save').onclick = async () => {
-        const val = (sel) => ($(sel) ? $(sel).value.trim() : '');
+      $$('[data-fig]').forEach((b) => { b.onclick = () => openLightbox(urlFor(lessonPhotos(l)[b.dataset.fig]), b.querySelector('img').alt); });
+
+      if ($('#write')) $('#write').onclick = async () => {
+        writing = '';
+        await paint();
+        const box = $('#book .textbook');
         try {
-          if (editing.startsWith('new:')) {
-            const kind = editing.slice(4);
-            const base = { kind, created: Date.now() };
-            if (kind === 'note') {
-              if (!val('#e-text')) return $('#e-text').focus();
-              l.entries.push({ ...base, id: uid(), title: val('#e-title'), text: val('#e-text') });
-            } else if (kind === 'todo') {
-              if (!val('#e-text')) return $('#e-text').focus();
-              l.entries.push({ ...base, id: uid(), text: val('#e-text'), done: false });
-            } else if (kind === 'link') {
-              let url = val('#e-url');
-              if (!url) return $('#e-url').focus();
-              if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
-              l.entries.push({ ...base, id: uid(), url, caption: val('#e-caption') });
-            } else {
-              const picked = [...$('#e-file').files];
-              if (!picked.length) return $('#e-file').click();
-              for (const f of picked) {
-                // Photos are shrunk; files are copied so they still open after a reload.
-                const blob = kind === 'photo' ? await shrink(f) : new Blob([await f.arrayBuffer()], { type: f.type });
-                l.entries.push({ ...base, id: uid(), blob, caption: val('#e-caption'), ...(kind === 'file' ? { name: f.name } : {}) });
-              }
-              navigator.storage?.persist?.().catch(() => {});
-            }
+          const text = await writeTextbook(l, (t) => { writing = t; if (box.isConnected) box.innerHTML = renderTextbook(t, []); });
+          l.textbook = { text, written: Date.now(), stamp: uploadsStamp(l) };
+          await save();
+        } catch (err) {
+          alert(`Couldn't write the page: ${err.message || err}`);
+        }
+        writing = null;
+        paint();
+      };
+
+      if (!$('#u-save')) return;
+      $('#u-cancel').onclick = () => { editing = null; paint(); };
+      $('#u-save').onclick = async () => {
+        const text = $('#u-text').value.trim();
+        const links = $('#u-links').value.split(/\s+/).map((s) => s.trim()).filter(Boolean)
+          .map((u) => (/^https?:\/\//i.test(u) ? u : `https://${u}`));
+        const files = [...$('#u-photos').files];
+        if (editing === 'new' && !text && !links.length && !files.length) return $('#u-text').focus();
+        try {
+          const photos = await Promise.all(files.map(shrink));
+          if (photos.length) navigator.storage?.persist?.().catch(() => {});
+          if (editing === 'new') {
+            l.entries.push({ id: uid(), kind: 'upload', photos, links, text, created: Date.now() });
           } else {
             const e = l.entries.find((x) => x.id === editing);
-            if (e.kind === 'note') Object.assign(e, { title: val('#e-title'), text: val('#e-text') });
-            else if (e.kind === 'todo') e.text = val('#e-text') || e.text;
-            else if (e.kind === 'link') Object.assign(e, { url: val('#e-url') || e.url, caption: val('#e-caption') });
-            else e.caption = val('#e-caption');
+            const kept = $('#u-clear')?.checked ? [] : e.photos || [];
+            Object.assign(e, { text, links, photos: [...kept, ...photos], edited: Date.now() });
           }
           await save();
           editing = null;
@@ -1233,7 +1358,9 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     const backup = { app: 'fashion-study', version: 1, exported: new Date().toISOString(),
       garments: await db.all('garments'), photos, cardUser: await db.all('cardUser'),
       lessons: await Promise.all((await allLessons()).map(async (l) => ({ ...l,
-        entries: await Promise.all(l.entries.map(async ({ blob, ...e }) => (blob ? { ...e, data: await blobToDataUrl(blob) } : e))) }))) };
+        entries: await Promise.all(l.entries.map(async ({ blob, photos, ...e }) => ({ ...e,
+          ...(blob ? { data: await blobToDataUrl(blob) } : {}),
+          ...(photos ? { photos: await Promise.all(photos.map(blobToDataUrl)) } : {}) }))) }))) };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: 'application/json' }));
     a.download = `fashion-study-backup-${backup.exported.slice(0, 10)}.json`;
@@ -1249,7 +1376,9 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       if (!confirm(`Import ${backup.garments.length} garment(s) and ${(backup.lessons || []).length} lesson(s)? Items already here with the same id will be replaced; nothing else is removed.`)) return;
       const photos = (backup.photos || []).map((p) => ({ id: p.id, garmentId: p.garmentId, blob: dataUrlToBlob(p.data) }));
       const lessons = (backup.lessons || []).map((l) => ({ ...l,
-        entries: (l.entries || []).map(({ data, ...e }) => (data ? { ...e, blob: dataUrlToBlob(data) } : e)) }));
+        entries: (l.entries || []).map(({ data, photos, ...e }) => ({ ...e,
+          ...(data ? { blob: dataUrlToBlob(data) } : {}),
+          ...(photos ? { photos: photos.map(dataUrlToBlob) } : {}) })) }));
       await tx(['garments', 'photos', 'cardUser', 'lessons'], 'readwrite', (gs, ps, cs, ls) => {
         backup.garments.forEach((g) => gs.put(g));
         photos.forEach((p) => ps.put(p));
