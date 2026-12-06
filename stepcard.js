@@ -5,6 +5,9 @@
  * Beginner help (on by default) adds: the step in plain words (`plain`, from
  * lessons-plain.js), a "How to read this picture" key built from the symbols
  * the diagram actually uses, and tappable sewing words (glossary.js).
+ * extra(i, el): optional; called on every step change with a container under
+ * the text, so the page can add its own per-step parts (the question box).
+ * mount() returns { show(n) } to jump to a step.
  */
 const StepCard = (() => {
   'use strict';
@@ -15,7 +18,7 @@ const StepCard = (() => {
   const setPref = (k, v) => { try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* private mode */ } };
   const link = (t) => (typeof Glossary !== 'undefined' ? Glossary.linkify(t) : esc(t));
 
-  function mount(root, { title, steps, done }) {
+  function mount(root, { title, steps, done, extra }) {
     let i = 0;
     root.classList.add('stepcard');
     root.innerHTML = `
@@ -33,6 +36,7 @@ const StepCard = (() => {
       <p class="sc-caption"></p>
       <p class="sc-why"></p>
       <p class="sc-done" hidden></p>
+      <div class="sc-extra"></div>
       <div class="sc-progress" aria-hidden="true">${steps.map(() => '<span></span>').join('')}</div>
       <div class="sc-nav">
         <button type="button" class="sc-back">← Back</button>
@@ -66,6 +70,7 @@ const StepCard = (() => {
       q('.sc-back').disabled = i === 0;
       q('.sc-next').textContent = last ? 'Start again ↺' : 'Next step →';
       [...q('.sc-progress').children].forEach((el, k) => el.className = k < i ? 'past' : k === i ? 'now' : '');
+      if (extra) extra(i, q('.sc-extra'));
       if (focus) fig.focus({ preventScroll: true });
     }
     const next = () => show(i === steps.length - 1 ? 0 : i + 1);
@@ -95,6 +100,7 @@ const StepCard = (() => {
     });
     fig.style.touchAction = 'pan-y';
     show(0);
+    return { show: (n) => { show(n); root.scrollIntoView({ behavior: 'smooth', block: 'start' }); } };
   }
 
   /* ---------- How to read this picture ---------- */

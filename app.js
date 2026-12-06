@@ -629,6 +629,8 @@
       <div class="card-body mistakes">${lesson.mistakes.map((m) => `
         <div class="mistake">${m.compare || ''}<p${m.compare ? ' class="dg-compare-caption"' : ''}>${Glossary.linkify(m.text)}</p></div>`).join('')}
       </div>
+      <h2>My questions</h2>
+      <div id="asked"></div>
       <div class="card-body">` : `
         <h3>How it's sewn</h3>${list(card.steps, 'ol')}
         <h3>Common mistakes</h3>${list(card.mistakes, 'ul')}`}
@@ -656,7 +658,13 @@
           <div class="info"><span class="name">${esc(g.name)}</span>${statusChip(g.status)}</div>
         </a>`).join('')}</div>` : '<p class="muted">No garments use this yet. Tag it on one in Garments and it\'ll show up here.</p>'}`;
 
-    if (lesson) StepCard.mount($('#stepcard'), { title: t.name, steps: lesson.steps, done: lesson.done });
+    if (lesson) {
+      user.questions ||= [];
+      const qa = stepQuestions({ id, t, card, book, lesson, user, paintAsked: () => paintAsked() });
+      const sc = StepCard.mount($('#stepcard'), { title: t.name, steps: lesson.steps, done: lesson.done, extra: qa.render });
+      const paintAsked = () => askedList($('#asked'), { lesson, user, qa, goTo: sc.show });
+      paintAsked();
+    }
 
     $('#studied').onchange = async (e) => {
       const fresh = (await db.get('cardUser', id)) || user;
@@ -708,6 +716,179 @@
       if ($('#pdf-suggested')) $('#pdf-suggested').onclick = () => { $('#pdf-page').value = suggested; go(); };
       $('#pdf-page').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
     }
+  }
+
+  /* ---------- Questions on lesson steps ----------
+   * A question box under every picture step. Claude answers with the whole lesson
+   * as context; questions and answers are kept on the card's cardUser record
+   * (user.questions: { id, step, q, a, stepCaption, created }), so backups include them.
+   */
+
+  const STEP_TUTOR_SYSTEM = `You are a patient sewing tutor helping an absolute beginner work through one step of a picture lesson in their study app. They are a fashion design student who has never sewn or made patterns before.
+
+- Answer their question about the step they're on, in plain everyday words. When you use a sewing term, explain it in brackets the first time.
+- Keep it short: usually 2 to 5 short sentences, or a few bullets. Say what their hands actually do.
+- Refer to the picture when that helps (you're given a description of what it shows). In the app's pictures, purple marks this step's action, striped fabric is the right side, plain fabric is the wrong side and a dashed line is stitching.
+- Stay consistent with the lesson's steps and measurements. If the answer depends on their own pattern, fabric or machine, or their question suggests the lesson could be wrong, say so plainly and suggest checking the textbook or asking their instructor rather than guessing.
+- If they ask about something a later step covers, answer briefly and say which step it is.
+- Warm and encouraging, no forced cheer, no emoji.`;
+
+  // What the picture shows, from its alt text.
+  const altOf = (svg) => {
+    const box = document.createElement('div');
+    box.innerHTML = svg;
+    return box.querySelector('svg')?.getAttribute('aria-label') || '';
+  };
+
+  function stepContext({ t, card, book, lesson }, i) {
+    const s = lesson.steps[i];
+    const outline = lesson.steps.map((x, k) => `${k + 1}. ${x.plain || x.caption}${x.plain ? ` (sewing-class wording: ${x.caption})` : ''}`).join('\n');
+    return `Technique: ${t.name}
+${card?.what ? `What it is: ${card.what}\n` : ''}${book ? `Their textbook: ${book.title}, ${book.author}\n` : ''}
+All the steps in this lesson:
+${outline}
+
+They are on step ${i + 1} of ${lesson.steps.length}.
+Step ${i + 1}${s.plain ? `, in plain words: ${s.plain}\nSewing-class wording: ${s.caption}` : `: ${s.caption}`}
+${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: ${altOf(s.svg)}`;
+  }
+
+  async function askStep(ctx, i, question, onText) {
+    const client = await claudeClient();
+    // Earlier questions on this step come along, so follow-ups make sense.
+    const history = ctx.user.questions.filter((x) => x.step === i && x.a)
+      .flatMap((x) => [{ role: 'user', content: x.q }, { role: 'assistant', content: x.a }]);
+    const stream = client.beta.messages.stream({
+      model: 'claude-opus-5-5',
+      max_tokens: 8000,
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'low' },
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      system: `${STEP_TUTOR_SYSTEM}\n\n---\n\n${stepContext(ctx, i)}`,
+      messages: [...history, { role: 'user', content: question }],
+    });
+    let text = '';
+    stream.on('text', (x) => { text += x; onText(text); });
+    const final = await stream.finalMessage();
+    if (final.stop_reason === 'refusal') throw new Error('Claude declined to answer this one. Try asking it a different way.');
+    return replyText(final.content);
+  }
+
+  const qaItem = (x) => `
+    <div class="qa">
+      <p class="qa-q"><span class="qa-tag">You asked</span> ${esc(x.q)}</p>
+      <div class="qa-a"><span class="ai-label">AI answer</span>${fmt(x.a)}</div>
+      <button type="button" class="link small" data-qdel="${x.id}">Delete</button>
+    </div>`;
+
+  async function deleteQuestion(ctx, qid) {
+    if (!confirm('Delete this question and its answer? This can\'t be undone.')) return false;
+    const fresh = (await db.get('cardUser', ctx.id)) || ctx.user;
+    fresh.questions = (fresh.questions || []).filter((x) => x.id !== qid);
+    await db.put('cardUser', fresh);
+    ctx.user.questions = fresh.questions;
+    return true;
+  }
+
+  function stepQuestions(ctx) {
+    let current = 0;
+    const live = {}; // step -> { q, text } while an answer is streaming
+
+    function render(i, el) {
+      current = i;
+      const mine = ctx.user.questions.filter((x) => x.step === i);
+      const busy = live[i];
+      el.innerHTML = `
+        <div class="sc-ask">
+          ${mine.map(qaItem).join('')}
+          ${busy ? `<div class="qa"><p class="qa-q"><span class="qa-tag">You asked</span> ${esc(busy.q)}</p>
+            <div class="qa-a" id="qa-live"><span class="ai-label">AI answer</span>${busy.text ? fmt(busy.text) : '<p class="muted">Thinking…</p>'}</div></div>` : ''}
+          <form class="sc-ask-form">
+            <label for="sc-q">${mine.length ? 'Another question about this step?' : 'Got a question about this step?'}</label>
+            <textarea id="sc-q" rows="2" placeholder="e.g. Which edge is the raw edge here?"${busy ? ' disabled' : ''}></textarea>
+            <div class="row">
+              <button type="submit" class="primary"${busy ? ' disabled' : ''}>Ask</button>
+              <span class="small muted" role="status" id="sc-q-status"></span>
+            </div>
+            ${keyHint()}
+          </form>
+        </div>`;
+      const form = el.querySelector('form');
+      const ta = el.querySelector('textarea');
+      ta.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); } };
+      form.onsubmit = (e) => { e.preventDefault(); submit(i, ta.value.trim(), el); };
+      el.querySelectorAll('[data-qdel]').forEach((b) => b.onclick = async () => {
+        if (await deleteQuestion(ctx, b.dataset.qdel)) { render(current, el); ctx.paintAsked(); }
+      });
+    }
+
+    async function submit(i, question, el) {
+      if (!question) return;
+      live[i] = { q: question, text: '' };
+      render(i, el);
+      try {
+        const a = await askStep(ctx, i, question, (text) => {
+          live[i].text = text;
+          const box = current === i && document.getElementById('qa-live');
+          if (box) box.innerHTML = `<span class="ai-label">AI answer</span>${fmt(text)}`;
+        });
+        const item = { id: uid(), step: i, q: question, a, stepCaption: ctx.lesson.steps[i].caption, created: Date.now() };
+        const fresh = (await db.get('cardUser', ctx.id)) || ctx.user;
+        fresh.questions = [...(fresh.questions || []), item];
+        await db.put('cardUser', fresh);
+        ctx.user.questions = fresh.questions;
+        delete live[i];
+        if (el.isConnected && current === i) render(i, el);
+        ctx.paintAsked();
+      } catch (err) {
+        delete live[i];
+        if (!el.isConnected || current !== i) return;
+        render(i, el);
+        el.querySelector('textarea').value = question;
+        el.querySelector('#sc-q-status').textContent = `That question didn't go through: ${err.message || err}. Check your connection and API key, then try again.`;
+      }
+    }
+
+    return { render, delete: deleteQuestion };
+  }
+
+  // "My questions": everything asked on this technique, by step, plus a copy button.
+  function askedList(root, { lesson, user, qa, goTo }) {
+    const all = user.questions || [];
+    if (!all.length) {
+      root.innerHTML = '<p class="muted">No questions yet. Ask one under any picture step above and it\'ll be saved here.</p>';
+      return;
+    }
+    const steps = [...new Set(all.map((x) => x.step))].sort((a, b) => a - b);
+    root.innerHTML = `
+      <p class="small muted">Everything you've asked about this technique, step by step. Copy them to bring to class, or paste them to Claude when you'd like the lesson's beginner text to cover them.</p>
+      <div class="row"><button type="button" id="asked-copy">Copy all my questions</button><span class="small muted" id="asked-note" role="status"></span></div>
+      ${steps.map((n) => {
+        const s = lesson.steps[n];
+        return `<div class="asked-step">
+          <h3>Step ${n + 1}${s ? `: ${esc(s.caption.split(/(?<=[.?!])\s/)[0])}` : ''}</h3>
+          ${all.filter((x) => x.step === n).map((x) => `
+            <details class="asked-q"><summary>${esc(x.q)}</summary>
+              <div class="qa-a"><span class="ai-label">AI answer</span>${fmt(x.a)}</div>
+              <p class="small"><button type="button" class="link" data-goto="${n}">Go to step ${n + 1}</button> · <button type="button" class="link" data-qdel="${x.id}">Delete</button></p>
+            </details>`).join('')}
+        </div>`;
+      }).join('')}`;
+    root.querySelectorAll('[data-goto]').forEach((b) => b.onclick = () => goTo(+b.dataset.goto));
+    root.querySelectorAll('[data-qdel]').forEach((b) => b.onclick = async () => {
+      if (await qa.delete({ id: user.id, user }, b.dataset.qdel)) { askedList(root, { lesson, user, qa, goTo }); goTo.refresh?.(); }
+    });
+    $('#asked-copy').onclick = async () => {
+      const text = steps.map((n) => `Step ${n + 1}: ${lesson.steps[n]?.caption || ''}\n`
+        + all.filter((x) => x.step === n).map((x) => `- Q: ${x.q}\n  A: ${x.a.replace(/\n+/g, ' ')}`).join('\n')).join('\n\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        $('#asked-note').textContent = 'Copied';
+      } catch {
+        $('#asked-note').textContent = 'Couldn\'t copy here. Select the questions above and copy them instead.';
+      }
+    };
   }
 
   /* ---------- Course (British Academy of Fashion Design lesson notebook) ----------
