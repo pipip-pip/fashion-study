@@ -287,6 +287,22 @@ label.link { cursor: pointer; margin: 0; color: var(--accent); text-decoration: 
 .sc-why { margin: 0 0 6px; font-size: 0.92rem; color: var(--muted); }
 .sc-why span { font-family: var(--sans); font-size: 0.78rem; letter-spacing: 0.04em; color: var(--dg-hi); }
 .sc-done { margin: 6px 0; font-style: italic; color: var(--made); }
+/* Beginner help */
+.sc-plain { font-size: 1.12rem; line-height: 1.55; margin: 12px 0 6px; }
+.sc-caption.sc-caption-sub { font-size: 0.92rem; color: var(--muted); min-height: 0; margin: 4px 0 6px; }
+.sc-tag { font-family: var(--sans); font-size: 0.74rem; letter-spacing: 0.04em; }
+.sc-read { margin: 4px 0 2px; font-size: 0.92rem; }
+.sc-read summary { cursor: pointer; font-family: var(--sans); font-size: 0.8rem; color: var(--dg-hi); padding: 4px 0; }
+.sc-read-body { padding: 4px 0 6px; border-bottom: 1px solid var(--line); }
+.sc-read-body p { margin: 4px 0 8px; }
+.sc-key { list-style: none; padding: 0; margin: 0 0 6px; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 4px 14px; }
+.sc-key li { display: flex; align-items: center; gap: 10px; line-height: 1.35; }
+.sc-key-icon { width: 44px; flex: none; }
+.term { display: inline; font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: help; text-decoration: underline dotted var(--dg-hi); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.term:hover, .term[aria-expanded="true"] { color: var(--dg-hi); }
+.term-pop { position: absolute; z-index: 50; width: min(320px, calc(100vw - 16px)); background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-left: 4px solid var(--dg-hi); padding: 10px 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); font-size: 0.95rem; line-height: 1.45; }
+.term-pop strong { font-family: var(--sans); font-size: 0.85rem; }
+.term-pop p { margin: 4px 0 6px; }
 .sc-progress { display: flex; gap: 4px; margin: 10px 0 12px; }
 .sc-progress span { flex: 1; height: 4px; background: var(--line); border-radius: 2px; }
 .sc-progress span.past { background: var(--muted); }

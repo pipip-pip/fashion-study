@@ -56,6 +56,18 @@ A warm, upbeat sewing-studio mentor who is on your side. Encouraging, a little p
 
 Every card keeps its textbook citation (title, author, chapter/page). The tone rewrite never removes or alters a citation. AI-written cards keep the "AI summary: check it against the textbook" label.
 
+### Beginner layer
+
+The owner is learning from zero, so every lesson step also has a **plain** version (`lessons-plain.js`). With "Beginner help" on (the default), the StepCard shows the plain text first and the original caption underneath as "In sewing-class words".
+
+- Write for someone who has never sewn. Use everyday words first, with the proper term in brackets: "good sides together (right sides together)".
+- One action per sentence. Up to 4 short sentences. This is the one place the 2-sentence limit doesn't apply.
+- Say what your hands do: "set the iron down, hold, lift", not just "press".
+- Same facts, measurements and step order as the caption. The plain text explains; it never adds or changes technique.
+- When you add or reorder steps in a lesson, update its array in `lessons-plain.js` too. The console warns if the counts don't match.
+- Sewing terms in captions, plain text and mistakes link to `glossary.js` automatically (first use per text). Add new terms there, with a definition of 1 to 3 short sentences.
+- "How to read this picture" is built automatically from the symbols a diagram uses (`readItems()` in `stepcard.js`). When you add a new symbol, add a plain-words line for it there.
+
 ---
 
 ## Part 2: Visuals

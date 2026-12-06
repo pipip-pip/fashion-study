@@ -627,7 +627,7 @@
       <div id="stepcard"></div>
       <h2>Common mistakes</h2>
       <div class="card-body mistakes">${lesson.mistakes.map((m) => `
-        <div class="mistake">${m.compare || ''}<p${m.compare ? ' class="dg-compare-caption"' : ''}>${esc(m.text)}</p></div>`).join('')}
+        <div class="mistake">${m.compare || ''}<p${m.compare ? ' class="dg-compare-caption"' : ''}>${Glossary.linkify(m.text)}</p></div>`).join('')}
       </div>
       <div class="card-body">` : `
         <h3>How it's sewn</h3>${list(card.steps, 'ol')}

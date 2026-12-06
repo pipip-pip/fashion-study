@@ -1,12 +1,19 @@
 /* StepCard: one step at a time, diagram first. Back/Next buttons, swipe,
  * arrow keys, a progress bar, a replay button for animated steps, and a
  * Symbols legend. Lessons (see lessons.js) supply steps as
- * { svg, caption, why? } and an optional `done` celebration line.
+ * { svg, caption, why?, plain? } and an optional `done` celebration line.
+ * Beginner help (on by default) adds: the step in plain words (`plain`, from
+ * lessons-plain.js), a "How to read this picture" key built from the symbols
+ * the diagram actually uses, and tappable sewing words (glossary.js).
  */
 const StepCard = (() => {
   'use strict';
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const pref = (k, dflt) => { try { const v = localStorage.getItem(k); return v == null ? dflt : v === '1'; } catch { return dflt; } };
+  const setPref = (k, v) => { try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* private mode */ } };
+  const link = (t) => (typeof Glossary !== 'undefined' ? Glossary.linkify(t) : esc(t));
 
   function mount(root, { title, steps, done }) {
     let i = 0;
@@ -15,11 +22,14 @@ const StepCard = (() => {
       <div class="sc-head">
         <span class="sc-count" aria-live="polite"></span>
         <span class="sc-tools">
+          <button type="button" class="link small sc-beginner" aria-pressed="false"></button>
           <button type="button" class="link small sc-replay" hidden>Replay</button>
           <button type="button" class="link small sc-legend">Symbols</button>
         </span>
       </div>
       <div class="sc-figure" tabindex="0" aria-roledescription="step diagram"></div>
+      <details class="sc-read"><summary>How to read this picture</summary><div class="sc-read-body"></div></details>
+      <p class="sc-plain"></p>
       <p class="sc-caption"></p>
       <p class="sc-why"></p>
       <p class="sc-done" hidden></p>
@@ -36,7 +46,17 @@ const StepCard = (() => {
       const s = steps[i];
       fig.innerHTML = s.svg;
       q('.sc-count').textContent = `${title ? title + ' · ' : ''}Step ${i + 1} of ${steps.length}`;
-      q('.sc-caption').textContent = s.caption;
+      const beginner = pref('beginnerHelp', true);
+      const b = q('.sc-beginner');
+      b.textContent = `Beginner help: ${beginner ? 'on' : 'off'}`;
+      b.setAttribute('aria-pressed', String(beginner));
+      q('.sc-read').hidden = !beginner;
+      if (beginner) q('.sc-read-body').innerHTML = readPicture(s.svg);
+      const plain = beginner && s.plain;
+      q('.sc-plain').hidden = !plain;
+      q('.sc-plain').innerHTML = plain ? link(s.plain) : '';
+      q('.sc-caption').classList.toggle('sc-caption-sub', !!plain);
+      q('.sc-caption').innerHTML = (plain ? '<span class="sc-tag">In sewing-class words:</span> ' : '') + link(s.caption);
       q('.sc-why').innerHTML = s.why ? `<span>Why this matters:</span> ${esc(s.why)}` : '';
       q('.sc-why').hidden = !s.why;
       const last = i === steps.length - 1;
@@ -55,6 +75,10 @@ const StepCard = (() => {
     q('.sc-back').onclick = back;
     q('.sc-replay').onclick = () => { fig.innerHTML = steps[i].svg; };
     q('.sc-legend').onclick = openLegend;
+    q('.sc-beginner').onclick = () => { setPref('beginnerHelp', !pref('beginnerHelp', true)); show(i); };
+    const read = q('.sc-read');
+    read.open = pref('readPictureOpen', true);
+    read.addEventListener('toggle', () => setPref('readPictureOpen', read.open));
     root.addEventListener('keydown', (e) => {
       if (e.target.closest('input, textarea')) return;
       if (e.key === 'ArrowRight') { e.preventDefault(); if (i < steps.length - 1) show(i + 1, { focus: true }); }
@@ -71,6 +95,70 @@ const StepCard = (() => {
     });
     fig.style.touchAction = 'pan-y';
     show(0);
+  }
+
+  /* ---------- How to read this picture ---------- */
+
+  // Each entry: [test on the diagram's SVG, icon, plain explanation]. Only the
+  // symbols a step actually uses are listed, in this order.
+  function readItems() {
+    const D = DG;
+    const box = (body) => `<svg class="dg sc-key-icon" viewBox="0 0 64 32" aria-hidden="true" focusable="false">${body}</svg>`;
+    const has = (...c) => (svg) => c.some((k) => new RegExp(`class="(?:[^"]*\\s)?${k}(?=[\\s"])`).test(svg));
+    return [
+      [has('dg-hi', 'dg-hi-edge', 'dg-hi-fill', 'dg-hi-group', 'dg-hi-band', 'dg-measure-hi', 'dg-binding'), box(D.stitch('M4 16 H60', { hi: true })),
+        '<strong>Purple</strong> = what you do in this step. Look here first.'],
+      [has('dg-right'), box(D.fabric(D.rect(6, 4, 52, 24), 'right')),
+        '<strong>Striped fabric</strong> = the good side (right side) is facing you.'],
+      [has('dg-wrong'), box(D.fabric(D.rect(6, 4, 52, 24), 'wrong')),
+        '<strong>Plain pale fabric</strong> = the back (wrong side) is facing you.'],
+      [has('dg-interfacing'), box(D.fabric(D.rect(6, 4, 52, 24), 'interfacing')),
+        '<strong>Dotted fabric</strong> = interfacing, the extra stiffening layer.'],
+      [has('dg-stitch'), box(D.stitch('M4 16 H60')),
+        '<strong>Dashed line</strong> = sew here, or stitches already sewn.'],
+      [has('dg-tack'), box('<path class="dg-tack" d="M4 16 H60"/>'),
+        '<strong>Long dashes</strong> = temporary hand stitches (tacking) you pull out later.'],
+      [has('dg-zz'), box('<path class="dg-zz" d="M4 16 L10 8 L16 16 L22 8 L28 16 L34 8 L40 16 L46 8 L52 16 L58 8"/>'),
+        '<strong>Zigzag or looping line</strong> = the path the thread takes.'],
+      [has('dg-thread'), box('<path class="dg-thread" d="M6 22 C20 4 40 30 58 10"/>'),
+        '<strong>Thin wavy line</strong> = loose thread or thread ends.'],
+      [has('dg-cut'), box(D.cut('M4 16 H60')),
+        '<strong>Solid dark line</strong> = a cut edge, or where to cut.'],
+      [has('dg-fold', 'dg-fold-tiny'), box(D.fold('M4 16 H60')),
+        '<strong>Dot-dash line</strong> = a fold. Fold the fabric here.'],
+      [has('dg-selvedge'), box('<path class="dg-selvedge" d="M4 16 H60"/>' + D.cut('M4 16 H60')),
+        '<strong>Thick dotted edge</strong> = the selvedge, the factory edge that doesn\'t fray.'],
+      [has('dg-paper'), box('<path class="dg-paper" d="M8 4 H56 V28 H8 Z"/>'),
+        '<strong>Dotted outline</strong> = the paper pattern piece.'],
+      [has('dg-grain'), box(D.grain(8, 20, 56, 20)),
+        '<strong>Arrow marked GRAIN</strong> = keep it parallel to the selvedge.'],
+      [has('dg-iron'), box(D.arrow('M30 8 V28', { kind: 'press', iron: [16, 12] })),
+        '<strong>Iron</strong> = press here: put the iron down, hold, lift. Don\'t slide it.'],
+      [has('dg-arrow-move', 'dg-arrow-stitch'), box(D.arrow('M6 22 Q32 0 56 20')),
+        '<strong>Arrow</strong> = move, fold, turn or sew in this direction.'],
+      [has('dg-pin'), box(D.pin(10, 16, 44)),
+        '<strong>Line with a round head</strong> = a pin.'],
+      [has('dg-notch'), box(D.notch(32, 10) + D.cut('M4 10 H60')),
+        '<strong>Small dark triangle</strong> = a notch, a mark that shows which points line up.'],
+      [has('dg-measure', 'dg-measure-hi'), box(D.measure(8, 22, 56, 22, '1 cm')),
+        '<strong>Line with little end bars</strong> = a measurement.'],
+      [has('dg-ghost'), box('<g class="dg-ghost">' + D.fabric(D.rect(6, 4, 52, 24), 'right') + '</g>'),
+        '<strong>Faded part</strong> = fabric you cut away, or how it was before.'],
+      [has('dg-ham'), box('<ellipse class="dg-ham" cx="32" cy="18" rx="26" ry="10"/>'),
+        '<strong>Rounded cushion shape</strong> = a tailor\'s ham for pressing curves.'],
+      [has('dg-guideline'), box('<path class="dg-guideline" d="M4 16 H60"/>'),
+        '<strong>Thin grey line</strong> = a guide line to sew along or line things up with. It isn\'t sewn.'],
+    ];
+  }
+  function readPicture(svg) {
+    const slice = /class="(?:[^"]*\s)?dg-ply(?=[\s"])/.test(svg);
+    const view = slice
+      ? '<p><strong>Side view, like a slice of cake.</strong> Imagine cutting straight through the fabric and looking at the cut from the side. Each thick bar is one layer of fabric: its striped half is the good side, its plain half is the back.</p>'
+      : '<p><strong>Top view.</strong> The fabric is lying flat on the table and you\'re looking down at it.</p>';
+    const items = readItems().filter(([test]) => test(svg))
+      .map(([, icon, text]) => `<li>${icon}<span>${text}</span></li>`).join('');
+    return view + (items ? `<ul class="sc-key">${items}</ul>` : '')
+      + '<p class="small muted">Words with a dotted underline are sewing terms. Tap one to see what it means.</p>';
   }
 
   /* ---------- Legend ---------- */
