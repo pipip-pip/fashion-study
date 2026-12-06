@@ -754,25 +754,30 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   }
 
   async function askStep(ctx, i, question, onText) {
-    const client = await claudeClient();
     // Earlier questions on this step come along, so follow-ups make sense.
     const history = ctx.user.questions.filter((x) => x.step === i && x.a)
       .flatMap((x) => [{ role: 'user', content: x.q }, { role: 'assistant', content: x.a }]);
-    const stream = client.beta.messages.stream({
-      model: 'claude-opus-5-5',
-      max_tokens: 8000,
-      thinking: { type: 'adaptive' },
-      output_config: { effort: 'low' },
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
+    return aiStream({
       system: `${STEP_TUTOR_SYSTEM}\n\n---\n\n${stepContext(ctx, i)}`,
       messages: [...history, { role: 'user', content: question }],
+      maxTokens: 8000,
+      effort: 'low',
+      onText,
     });
-    let text = '';
-    stream.on('text', (x) => { text += x; onText(text); });
-    const final = await stream.finalMessage();
-    if (final.stop_reason === 'refusal') throw new Error('Claude declined to answer this one. Try asking it a different way.');
-    return replyText(final.content);
+  }
+
+  // A plain-words explanation of why a question failed, and what to do next.
+  function askError(err) {
+    const st = err?.status;
+    const p = provider(), msg = err?.message || '';
+    if (st === 401 || st === 403) return `Your ${p.company} API key wasn't accepted. Open <a href="#/settings">Settings</a>, paste the key again (it starts with ${p.keyHint.replace('…', '')}) and save. If it still fails, make a new key at ${p.console}.`;
+    if (st === 402 || /credit|billing|quota/i.test(msg)) return `Your ${p.company} account is out of credit. Add some at ${p.console.split('/')[0]}, then try again.`;
+    if (st === 404 || /model/i.test(msg) && st === 400) return `${p.name} doesn't recognise the model name. Check it in <a href="#/settings">Settings</a>.`;
+    if (st === 429) return 'Too many questions at once. Wait a minute, then try again.';
+    if (st >= 500) return `${p.name} is busy right now. Wait a moment, then try again.`;
+    if (!getKey()) return `Add your ${p.company} API key in <a href="#/settings">Settings</a> first.`;
+    if (err instanceof TypeError || /network|fetch|connection/i.test(msg)) return `Couldn't reach ${p.name}. Check your internet connection, then try again.`;
+    return `That question didn't go through: ${esc(err?.message || err)}. Try again in a moment.`;
   }
 
   const qaItem = (x) => `
@@ -846,7 +851,7 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
         if (!el.isConnected || current !== i) return;
         render(i, el);
         el.querySelector('textarea').value = question;
-        el.querySelector('#sc-q-status').textContent = `That question didn't go through: ${err.message || err}. Check your connection and API key, then try again.`;
+        el.querySelector('#sc-q-status').innerHTML = askError(err);
       }
     }
 
@@ -923,7 +928,7 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
     const lessons = (await allLessons()).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0));
     app.innerHTML = `
       <div class="row spread"><h1>Course</h1><a class="btn primary" href="#/lesson/new">New lesson</a></div>
-      <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: drop in photos, links and rough notes from class, and Claude turns them into a textbook page for that lesson.</p>
+      <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: drop in photos, links and rough notes from class, and ${aiName()} turns them into a textbook page for that lesson.</p>
       ${lessons.length ? `
       <div class="filters">
         <input id="c-q" type="search" placeholder="Search lessons and notes…" value="${esc(courseFilter.q)}" aria-label="Search lessons">
@@ -1028,7 +1033,6 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
   const uploadsStamp = (l) => l.entries.map((e) => `${e.id}:${e.edited || e.created}`).sort().join('|');
 
   async function writeTextbook(l, onText) {
-    const client = await claudeClient();
     const photos = lessonPhotos(l).slice(0, 20);
     const content = [];
     for (const [i, b] of photos.entries()) {
@@ -1051,21 +1055,7 @@ ${notes || '(no written notes, only photos)'}
 
 Write my textbook page for this lesson.` });
 
-    const stream = client.beta.messages.stream({
-      model: 'claude-opus-5-5',
-      max_tokens: 32000,
-      thinking: { type: 'adaptive' },
-      output_config: { effort: 'medium' },
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      system: TEXTBOOK_SYSTEM,
-      messages: [{ role: 'user', content }],
-    });
-    let text = '';
-    stream.on('text', (t) => { text += t; onText(text); });
-    const final = await stream.finalMessage();
-    if (final.stop_reason === 'refusal') throw new Error('Claude declined to write this one. Try different photos or notes.');
-    return replyText(final.content);
+    return aiStream({ system: TEXTBOOK_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 32000, onText });
   }
 
   async function viewLesson(id) {
@@ -1112,9 +1102,9 @@ Write my textbook page for this lesson.` });
         <button type="button" id="u-cancel">Cancel</button></div></div>`;
 
     const textbookHtml = async () => {
-      if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, []) || '<p class="muted">Claude is reading your uploads…</p>'}</div>`;
+      if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, []) || `<p class="muted">${aiName()} is reading your uploads…</p>`}</div>`;
       if (!l.textbook) return `<div class="empty"><p>No textbook page yet.</p>
-        <p>${l.entries.length ? 'Your uploads are ready. Write the page and Claude will organise them into a study page, adding the explanations your notes skip.' : 'Add photos, links and notes from the lesson first.'}</p></div>`;
+        <p>${l.entries.length ? `Your uploads are ready. Write the page and ${aiName()} will organise them into a study page, adding the explanations your notes skip.` : 'Add photos, links and notes from the lesson first.'}</p></div>`;
       const urls = await Promise.all(lessonPhotos(l).map(thumbOf));
       return `<p class="muted small">Written by AI from your uploads, ${new Date(l.textbook.written).toLocaleDateString()}. Check anything important with your tutor.</p>
         <div class="card-body textbook">${renderTextbook(l.textbook.text, urls)}</div>`;
@@ -1259,17 +1249,113 @@ Write my textbook page for this lesson.` });
 They share reference photos of something they'd like to make. Reply casually and helpfully: what the garment is, the key construction details you can see (seams, closures, darts, finishes), suitable fabrics, roughly how hard it is, and a sensible way to start (pattern ideas, what to practise first).
 Keep it conversational and reasonably short; use a few short headings or bullets only when they help. If something can't be seen in the photo, say so rather than guessing.`;
 
-  const getKey = () => { try { return localStorage.getItem('anthropicKey') || ''; } catch { return ''; } };
-  const setKey = (k) => { try { localStorage.setItem('anthropicKey', k); } catch { /* private mode */ } };
+  /* ---------- AI provider (Settings: Claude or OpenAI) ----------
+   * Every AI feature (step questions, Ideas, Course textbook pages) goes through
+   * aiStream(). Messages use Anthropic's shape ({ role, content: string | blocks },
+   * with text and base64 image blocks) and are converted for OpenAI.
+   * Keys stay in this browser and are sent only to the chosen company.
+   */
+  const store = {
+    get: (k, d = '') => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+    set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* private mode */ } },
+  };
+  const OPENAI_DEFAULT_MODEL = 'gpt-6-sol';
+  const PROVIDERS = {
+    claude: { name: 'Claude', company: 'Anthropic', keyName: 'anthropicKey', keyHint: 'sk-ant-…', console: 'console.anthropic.com' },
+    openai: { name: 'OpenAI', company: 'OpenAI', keyName: 'openaiKey', keyHint: 'sk-…', console: 'platform.openai.com/api-keys' },
+  };
+  const providerId = () => (store.get('aiProvider') === 'openai' ? 'openai' : 'claude');
+  const provider = () => PROVIDERS[providerId()];
+  const aiName = () => provider().name;
+  const getKey = (id = providerId()) => store.get(PROVIDERS[id].keyName);
+  const openaiModel = () => store.get('openaiModel') || OPENAI_DEFAULT_MODEL;
 
   let sdkPromise;
   async function claudeClient() {
-    const key = getKey();
+    const key = getKey('claude');
     if (!key) throw new Error('Add your Anthropic API key in Settings first.');
     sdkPromise ||= import(SDK_URL);
     const { default: Anthropic } = await sdkPromise;
-    // The key stays in this browser and is sent only to Anthropic.
     return new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
+  }
+
+  // Stream a reply from the chosen provider; onText gets the text so far. Returns the full text.
+  async function aiStream({ system, messages, maxTokens = 16000, effort = 'medium', onText = () => {} }) {
+    return providerId() === 'openai'
+      ? openaiStream({ system, messages, maxTokens, onText })
+      : claudeStream({ system, messages, maxTokens, effort, onText });
+  }
+
+  async function claudeStream({ system, messages, maxTokens, effort, onText }) {
+    const client = await claudeClient();
+    const stream = client.beta.messages.stream({
+      model: 'claude-opus-5-5',
+      max_tokens: maxTokens,
+      thinking: { type: 'adaptive' },
+      output_config: { effort },
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      system,
+      messages,
+    });
+    let text = '';
+    stream.on('text', (t) => { text += t; onText(text); });
+    const final = await stream.finalMessage();
+    if (final.stop_reason === 'refusal') throw new Error('Claude declined to answer this one. Try asking it a different way.');
+    return replyText(final.content);
+  }
+
+  // Anthropic-shaped message -> OpenAI Chat Completions message.
+  function toOpenAI({ role, content }) {
+    if (typeof content === 'string') return { role, content };
+    if (role === 'assistant') return { role, content: replyText(content) };
+    return { role, content: content.flatMap((b) => {
+      if (b.type === 'text') return [{ type: 'text', text: b.text }];
+      if (b.type === 'image') return [{ type: 'image_url', image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` } }];
+      return [];
+    }) };
+  }
+
+  async function openaiStream({ system, messages, maxTokens, onText }) {
+    const key = getKey('openai');
+    if (!key) throw new Error('Add your OpenAI API key in Settings first.');
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: openaiModel(),
+        stream: true,
+        max_completion_tokens: maxTokens,
+        messages: [{ role: 'system', content: system }, ...messages.map(toOpenAI)],
+      }),
+    });
+    if (!res.ok) {
+      let msg = `${res.status} ${res.statusText}`;
+      try { msg = (await res.json()).error?.message || msg; } catch { /* not JSON */ }
+      throw Object.assign(new Error(msg), { status: res.status });
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '', text = '', refusal = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        const data = line.startsWith('data:') ? line.slice(5).trim() : '';
+        if (!data || data === '[DONE]') continue;
+        let ev;
+        try { ev = JSON.parse(data); } catch { continue; }
+        if (ev.error) throw new Error(ev.error.message || 'OpenAI returned an error.');
+        const d = ev.choices?.[0]?.delta || {};
+        if (d.refusal) refusal += d.refusal;
+        if (d.content) { text += d.content; onText(text); }
+      }
+    }
+    if (!text && refusal) throw new Error('OpenAI declined to answer this one. Try asking it a different way.');
+    return text;
   }
 
   const blobToBase64 = (blob) => new Promise((resolve, reject) => {
@@ -1284,27 +1370,13 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     const images = await Promise.all(idea.photos.map(async (b) => ({
       type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await blobToBase64(b) } })));
     const first = { role: 'user', content: [...images, { type: 'text', text: idea.note || 'This is what I want to make. What do you think?' }] };
-    return [first, ...idea.messages.map((m) => ({ role: m.role, content: m.content }))];
+    return [first, ...idea.messages.map((m) => ({ role: m.role, content: m.role === 'assistant' ? replyText(m.content) : m.content }))];
   }
 
-  // Stream a reply, updating `onText` as it arrives; returns the final content blocks.
+  // Stream a reply, updating `onText` as it arrives; returns content blocks to store.
   async function askClaude(idea, onText) {
-    const client = await claudeClient();
-    const stream = client.beta.messages.stream({
-      model: 'claude-opus-5-5',
-      max_tokens: 16000,
-      thinking: { type: 'adaptive' },
-      output_config: { effort: 'medium' },
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      system: IDEA_SYSTEM,
-      messages: await ideaMessages(idea),
-    });
-    let text = '';
-    stream.on('text', (t) => { text += t; onText(text); });
-    const final = await stream.finalMessage();
-    if (final.stop_reason === 'refusal') throw new Error("Claude declined to answer this one. Try different photos or wording.");
-    return final.content;
+    const text = await aiStream({ system: IDEA_SYSTEM, messages: await ideaMessages(idea), onText });
+    return [{ type: 'text', text }];
   }
 
   const replyText = (content) => (Array.isArray(content) ? content : [{ type: 'text', text: content }])
@@ -1318,19 +1390,34 @@ Keep it conversational and reasonably short; use a few short headings or bullets
 
   // Shown on Ideas pages only when no key is saved; the key itself lives in Settings.
   const keyHint = () => (getKey() ? '' :
-    '<p class="small muted">To get replies, add your Anthropic API key in <a href="#/settings">Settings</a>.</p>');
+    `<p class="small muted">To get replies, add your ${provider().company} API key in <a href="#/settings">Settings</a>.</p>`);
 
   function viewSettings() {
     app.innerHTML = `
       <h1>Settings</h1>
-      <h2>Anthropic API key</h2>
-      <p class="small muted">Used by Ideas to get replies. Get one at console.anthropic.com. It's stored only in this browser and sent only to Anthropic; each reply costs a few cents.</p>
+      <h2>AI assistant</h2>
+      <p class="small muted">Answers step questions, chats about Ideas and writes Course textbook pages. Keys are stored only in this browser and sent only to the company you pick. Each answer costs a little.</p>
+      <fieldset class="settings-provider">
+        <legend>Use</legend>
+        ${Object.entries(PROVIDERS).map(([pid, p]) => `
+        <label class="radio"><input type="radio" name="provider" value="${pid}"${providerId() === pid ? ' checked' : ''}> ${p.name}${pid === 'claude' ? ' (Anthropic)' : ''}</label>`).join('')}
+      </fieldset>
+      ${Object.entries(PROVIDERS).map(([pid, p]) => `
+      <h3>${p.company} API key</h3>
+      <p class="small muted">Get one at ${p.console}.</p>
       <div class="row settings-key">
-        <input id="api-key" type="password" placeholder="sk-ant-…" value="${esc(getKey())}" autocomplete="off">
-        <button type="button" class="primary" id="api-key-save">Save</button>
-        ${getKey() ? '<button type="button" class="danger" id="api-key-clear">Remove</button>' : ''}
+        <input id="key-${pid}" type="password" placeholder="${p.keyHint}" value="${esc(getKey(pid))}" autocomplete="off" aria-label="${p.company} API key">
+        ${getKey(pid) ? `<button type="button" class="danger" data-clear="${pid}">Remove</button>` : ''}
       </div>
-      <p class="small muted" id="key-note">${getKey() ? 'A key is saved in this browser.' : 'No key saved yet.'}</p>
+      <p class="small muted">${getKey(pid) ? 'A key is saved in this browser.' : 'No key saved yet.'}</p>
+      ${pid === 'openai' ? `
+      <label for="openai-model">OpenAI model</label>
+      <input id="openai-model" type="text" value="${esc(openaiModel())}" placeholder="${OPENAI_DEFAULT_MODEL}" style="max-width:260px" autocomplete="off">
+      <p class="small muted">Leave as it is unless OpenAI renames its models. It needs to be one that can read photos, for Ideas and Course.</p>` : ''}`).join('')}
+      <div class="row" style="margin-top:12px">
+        <button type="button" class="primary" id="ai-save">Save</button>
+        <span class="saved-note" id="ai-note" role="status"></span>
+      </div>
       <h2>Backup</h2>
       <p class="muted small">Everything lives only in this browser, on this device. Export a backup now and then. It covers your garments, course lessons and card notes (not Ideas, Inspo or the textbook). It's also how you move them to another device.</p>
       <div class="row">
@@ -1341,8 +1428,17 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     $('#export').onclick = exportBackup;
     $('#import').onclick = () => $('#import-file').click();
     $('#import-file').onchange = (e) => importBackup(e.target.files[0]);
-    $('#api-key-save').onclick = () => { setKey($('#api-key').value.trim()); render(); };
-    if ($('#api-key-clear')) $('#api-key-clear').onclick = () => { setKey(''); render(); };
+    $('#ai-save').onclick = () => {
+      store.set('aiProvider', $('input[name="provider"]:checked').value);
+      for (const [pid, p] of Object.entries(PROVIDERS)) store.set(p.keyName, $(`#key-${pid}`).value.trim());
+      const m = $('#openai-model').value.trim();
+      store.set('openaiModel', m && m !== OPENAI_DEFAULT_MODEL ? m : '');
+      render().then(() => { const n = $('#ai-note'); if (n) n.textContent = 'Saved'; });
+    };
+    app.querySelectorAll('[data-clear]').forEach((b) => b.onclick = () => {
+      store.set(PROVIDERS[b.dataset.clear].keyName, '');
+      render();
+    });
   }
 
   async function viewIdeas() {
