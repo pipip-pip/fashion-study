@@ -5,8 +5,8 @@
  * Beginner help (on by default) adds: the step in plain words (`plain`, from
  * lessons-plain.js), a "How to read this picture" key built from the symbols
  * the diagram actually uses, and tappable sewing words (glossary.js).
- * extra(i, el): optional; called on every step change with a container under
- * the text, so the page can add its own per-step parts (the question box).
+ * extra(i, el): optional; called on every step change with a container below
+ * Back/Next (so its buttons aren't next to them), so the page can add its own per-step parts (the question box).
  * mount() returns { show(n) } to jump to a step.
  */
 const StepCard = (() => {
@@ -36,12 +36,12 @@ const StepCard = (() => {
       <p class="sc-caption"></p>
       <p class="sc-why"></p>
       <p class="sc-done" hidden></p>
-      <div class="sc-extra"></div>
       <div class="sc-progress" aria-hidden="true">${steps.map(() => '<span></span>').join('')}</div>
       <div class="sc-nav">
         <button type="button" class="sc-back">← Back</button>
         <button type="button" class="primary sc-next">Next step →</button>
-      </div>`;
+      </div>
+      <div class="sc-extra"></div>`;
     const q = (s) => root.querySelector(s);
     const fig = q('.sc-figure');
 

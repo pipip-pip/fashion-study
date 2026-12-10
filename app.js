@@ -770,9 +770,10 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   function askError(err) {
     const st = err?.status;
     const p = provider(), msg = err?.message || '';
+    if (err?.badModel) return `Your OpenAI key can't use any of the models this app tried. At platform.openai.com, open your project's Limits and allow ${OPENAI_DEFAULT_MODEL}, or enter a model you can use in <a href="#/settings">Settings</a>.`;
     if (st === 401 || st === 403) return `Your ${p.company} API key wasn't accepted. Open <a href="#/settings">Settings</a>, paste the key again (it starts with ${p.keyHint.replace('…', '')}) and save. If it still fails, make a new key at ${p.console}.`;
     if (st === 402 || /credit|billing|quota/i.test(msg)) return `Your ${p.company} account is out of credit. Add some at ${p.console.split('/')[0]}, then try again.`;
-    if (st === 404 || /model/i.test(msg) && st === 400) return `${p.name} doesn't recognise the model name. Check it in <a href="#/settings">Settings</a>.`;
+    if (st === 404) return `${p.name} doesn't recognise the model name. Check it in <a href="#/settings">Settings</a>.`;
     if (st === 429) return 'Too many questions at once. Wait a minute, then try again.';
     if (st >= 500) return `${p.name} is busy right now. Wait a moment, then try again.`;
     if (!getKey()) return `Add your ${p.company} API key in <a href="#/settings">Settings</a> first.`;
@@ -1268,7 +1269,10 @@ Keep it conversational and reasonably short; use a few short headings or bullets
   const provider = () => PROVIDERS[providerId()];
   const aiName = () => provider().name;
   const getKey = (id = providerId()) => store.get(PROVIDERS[id].keyName);
-  const openaiModel = () => store.get('openaiModel') || OPENAI_DEFAULT_MODEL;
+  const OPENAI_BACKUP_MODEL = 'gpt-6.1-sol'; // same price; tried if the key can't use the others
+  // "GPT-6 Sol" -> "gpt-6-sol", so a display name typed in Settings still works.
+  const modelId = (name) => name.trim().toLowerCase().replace(/\s+/g, '-');
+  const openaiModel = () => modelId(store.get('openaiModel')) || OPENAI_DEFAULT_MODEL;
 
   let sdkPromise;
   async function claudeClient() {
@@ -1319,21 +1323,35 @@ Keep it conversational and reasonably short; use a few short headings or bullets
   async function openaiStream({ system, messages, maxTokens, onText }) {
     const key = getKey('openai');
     if (!key) throw new Error('Add your OpenAI API key in Settings first.');
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const request = (model) => fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify({
-        model: openaiModel(),
+        model,
         stream: true,
         max_completion_tokens: maxTokens,
         messages: [{ role: 'system', content: system }, ...messages.map(toOpenAI)],
       }),
     });
-    if (!res.ok) {
-      let msg = `${res.status} ${res.statusText}`;
-      try { msg = (await res.json()).error?.message || msg; } catch { /* not JSON */ }
-      throw Object.assign(new Error(msg), { status: res.status });
+    // If the key can't use a model, try the next one, and remember the one that works.
+    let res, failure;
+    for (const model of new Set([openaiModel(), OPENAI_DEFAULT_MODEL, OPENAI_BACKUP_MODEL])) {
+      res = await request(model);
+      if (res.ok) {
+        if (model !== openaiModel()) store.set('openaiModel', model === OPENAI_DEFAULT_MODEL ? '' : model);
+        break;
+      }
+      let e = {};
+      try { e = (await res.json()).error || {}; } catch { /* not JSON */ }
+      const badModel = e.code === 'model_not_found' || (res.status === 400 && /invalid model/i.test(e.message || ''));
+      failure ||= Object.assign(new Error(e.message || `${res.status} ${res.statusText}`), { status: res.status, badModel });
+      if (!badModel) {
+        // A later model failing for another reason (credit, rate limit) is the error worth showing.
+        failure = Object.assign(new Error(e.message || `${res.status} ${res.statusText}`), { status: res.status });
+        break;
+      }
     }
+    if (!res.ok) throw failure;
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '', text = '', refusal = '';
@@ -1406,10 +1424,10 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       <h3>${p.company} API key</h3>
       <p class="small muted">Get one at ${p.console}.</p>
       <div class="row settings-key">
-        <input id="key-${pid}" type="password" placeholder="${p.keyHint}" value="${esc(getKey(pid))}" autocomplete="off" aria-label="${p.company} API key">
+        <input id="key-${pid}" type="password" placeholder="${getKey(pid) ? `Saved (ends in …${esc(getKey(pid).slice(-4))})` : p.keyHint}" autocomplete="off" aria-label="${p.company} API key">
         ${getKey(pid) ? `<button type="button" class="danger" data-clear="${pid}">Remove</button>` : ''}
       </div>
-      <p class="small muted">${getKey(pid) ? 'A key is saved in this browser.' : 'No key saved yet.'}</p>
+      <p class="small muted">${getKey(pid) ? 'To replace it, paste a new key and save.' : 'No key saved yet.'}</p>
       ${pid === 'openai' ? `
       <label for="openai-model">OpenAI model</label>
       <input id="openai-model" type="text" value="${esc(openaiModel())}" placeholder="${OPENAI_DEFAULT_MODEL}" style="max-width:260px" autocomplete="off">
@@ -1430,8 +1448,12 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     $('#import-file').onchange = (e) => importBackup(e.target.files[0]);
     $('#ai-save').onclick = () => {
       store.set('aiProvider', $('input[name="provider"]:checked').value);
-      for (const [pid, p] of Object.entries(PROVIDERS)) store.set(p.keyName, $(`#key-${pid}`).value.trim());
-      const m = $('#openai-model').value.trim();
+      // An empty box means "keep the saved key"; Remove clears it.
+      for (const [pid, p] of Object.entries(PROVIDERS)) {
+        const key = $(`#key-${pid}`).value.trim();
+        if (key) store.set(p.keyName, key);
+      }
+      const m = modelId($('#openai-model').value);
       store.set('openaiModel', m && m !== OPENAI_DEFAULT_MODEL ? m : '');
       render().then(() => { const n = $('#ai-note'); if (n) n.textContent = 'Saved'; });
     };

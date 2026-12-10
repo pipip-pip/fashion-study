@@ -446,7 +446,7 @@ label.todo { margin: 0; font-family: inherit; font-size: inherit; letter-spacing
 
 /* Questions on lesson steps */
 .sc-extra:empty { display: none; }
-.sc-ask { margin: 10px 0 4px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.sc-ask { margin: 24px 0 4px; padding-top: 16px; border-top: 1px dashed var(--line); }
 .sc-ask-form label { margin-top: 4px; }
 .sc-ask-form textarea { min-height: 0; }
 .sc-ask-form .row { margin-top: 6px; }
