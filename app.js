@@ -719,7 +719,7 @@
   }
 
   /* ---------- Questions on lesson steps ----------
-   * A question box under every picture step. Claude answers with the whole lesson
+   * A question box under every picture step. OpenAI answers with the whole lesson
    * as context; questions and answers are kept on the card's cardUser record
    * (user.questions: { id, step, q, a, stepCaption, created }), so backups include them.
    */
@@ -761,7 +761,6 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
       system: `${STEP_TUTOR_SYSTEM}\n\n---\n\n${stepContext(ctx, i)}`,
       messages: [...history, { role: 'user', content: question }],
       maxTokens: 8000,
-      effort: 'low',
       onText,
     });
   }
@@ -769,15 +768,15 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   // A plain-words explanation of why a question failed, and what to do next.
   function askError(err) {
     const st = err?.status;
-    const p = provider(), msg = err?.message || '';
+    const msg = err?.message || '';
     if (err?.badModel) return `Your OpenAI key can't use any of the models this app tried. At platform.openai.com, open your project's Limits and allow ${OPENAI_DEFAULT_MODEL}, or enter a model you can use in <a href="#/settings">Settings</a>.`;
-    if (st === 401 || st === 403) return `Your ${p.company} API key wasn't accepted. Open <a href="#/settings">Settings</a>, paste the key again (it starts with ${p.keyHint.replace('…', '')}) and save. If it still fails, make a new key at ${p.console}.`;
-    if (st === 402 || /credit|billing|quota/i.test(msg)) return `Your ${p.company} account is out of credit. Add some at ${p.console.split('/')[0]}, then try again.`;
-    if (st === 404) return `${p.name} doesn't recognise the model name. Check it in <a href="#/settings">Settings</a>.`;
+    if (st === 401 || st === 403) return `Your OpenAI API key wasn't accepted. Open <a href="#/settings">Settings</a>, paste the key again (it starts with sk-) and save. If it still fails, make a new key at platform.openai.com/api-keys.`;
+    if (st === 402 || /credit|billing|quota/i.test(msg)) return `Your OpenAI account is out of credit. Add some at platform.openai.com, then try again.`;
+    if (st === 404) return `OpenAI doesn't recognise the model name. Check it in <a href="#/settings">Settings</a>.`;
     if (st === 429) return 'Too many questions at once. Wait a minute, then try again.';
-    if (st >= 500) return `${p.name} is busy right now. Wait a moment, then try again.`;
-    if (!getKey()) return `Add your ${p.company} API key in <a href="#/settings">Settings</a> first.`;
-    if (err instanceof TypeError || /network|fetch|connection/i.test(msg)) return `Couldn't reach ${p.name}. Check your internet connection, then try again.`;
+    if (st >= 500) return `OpenAI is busy right now. Wait a moment, then try again.`;
+    if (!getKey()) return `Add your OpenAI API key in <a href="#/settings">Settings</a> first.`;
+    if (err instanceof TypeError || /network|fetch|connection/i.test(msg)) return `Couldn't reach OpenAI. Check your internet connection, then try again.`;
     return `That question didn't go through: ${esc(err?.message || err)}. Try again in a moment.`;
   }
 
@@ -929,7 +928,7 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
     const lessons = (await allLessons()).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0));
     app.innerHTML = `
       <div class="row spread"><h1>Course</h1><a class="btn primary" href="#/lesson/new">New lesson</a></div>
-      <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: drop in photos, links and rough notes from class, and ${aiName()} turns them into a textbook page for that lesson.</p>
+      <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: drop in photos, links and rough notes from class, and OpenAI turns them into a textbook page for that lesson.</p>
       ${lessons.length ? `
       <div class="filters">
         <input id="c-q" type="search" placeholder="Search lessons and notes…" value="${esc(courseFilter.q)}" aria-label="Search lessons">
@@ -962,7 +961,7 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
 
   /* A lesson folder works like this:
    *   1. You add uploads: each one is any mix of photos, links and a note ({ kind: 'upload', photos, links, text }).
-   *   2. Claude turns all of them into the lesson's textbook page (l.textbook), laid out like a Skills card,
+   *   2. OpenAI turns all of them into the lesson's textbook page (l.textbook), laid out like a Skills card,
    *      filling in the explanations your notes skip. Your photos appear in it as figures.
    * Entries from the older one-kind-at-a-time folders still show under "What I uploaded". */
 
@@ -1065,7 +1064,7 @@ Write my textbook page for this lesson.` });
     const l = normLesson(raw);
     if (!raw.entries) await db.put('lessons', l); // finish converting an older lesson
     let editing = null;  // entry id being edited, or 'new'
-    let writing = null;  // streamed textbook text while Claude is writing
+    let writing = null;  // streamed textbook text while OpenAI is writing
     let tab = l.textbook ? 'book' : 'uploads';
     const save = async () => { l.updated = Date.now(); await db.put('lessons', l); };
 
@@ -1103,9 +1102,9 @@ Write my textbook page for this lesson.` });
         <button type="button" id="u-cancel">Cancel</button></div></div>`;
 
     const textbookHtml = async () => {
-      if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, []) || `<p class="muted">${aiName()} is reading your uploads…</p>`}</div>`;
+      if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, []) || `<p class="muted">OpenAI is reading your uploads…</p>`}</div>`;
       if (!l.textbook) return `<div class="empty"><p>No textbook page yet.</p>
-        <p>${l.entries.length ? `Your uploads are ready. Write the page and ${aiName()} will organise them into a study page, adding the explanations your notes skip.` : 'Add photos, links and notes from the lesson first.'}</p></div>`;
+        <p>${l.entries.length ? `Your uploads are ready. Write the page and OpenAI will organise them into a study page, adding the explanations your notes skip.` : 'Add photos, links and notes from the lesson first.'}</p></div>`;
       const urls = await Promise.all(lessonPhotos(l).map(thumbOf));
       return `<p class="muted small">Written by AI from your uploads, ${new Date(l.textbook.written).toLocaleDateString()}. Check anything important with your tutor.</p>
         <div class="card-body textbook">${renderTextbook(l.textbook.text, urls)}</div>`;
@@ -1243,73 +1242,30 @@ Write my textbook page for this lesson.` });
     };
   }
 
-  /* ---------- Ideas (casual: reference photos in, Claude's thoughts out) ---------- */
+  /* ---------- Ideas (casual: reference photos in, OpenAI's thoughts out) ---------- */
 
-  const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.7.0/+esm';
   const IDEA_SYSTEM = `You are a friendly, experienced sewist and patternmaker chatting with someone who is learning garment construction.
 They share reference photos of something they'd like to make. Reply casually and helpfully: what the garment is, the key construction details you can see (seams, closures, darts, finishes), suitable fabrics, roughly how hard it is, and a sensible way to start (pattern ideas, what to practise first).
 Keep it conversational and reasonably short; use a few short headings or bullets only when they help. If something can't be seen in the photo, say so rather than guessing.`;
 
-  /* ---------- AI provider (Settings: Claude or OpenAI) ----------
+  /* ---------- AI (OpenAI) ----------
    * Every AI feature (step questions, Ideas, Course textbook pages) goes through
-   * aiStream(). Messages use Anthropic's shape ({ role, content: string | blocks },
-   * with text and base64 image blocks) and are converted for OpenAI.
-   * Keys stay in this browser and are sent only to the chosen company.
+   * aiStream(). Messages are { role, content: string | blocks }, with text and
+   * base64 image blocks (the shape saved ideas use), converted by toOpenAI().
+   * The key stays in this browser and is sent only to OpenAI.
    */
   const store = {
     get: (k, d = '') => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
     set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* private mode */ } },
   };
   const OPENAI_DEFAULT_MODEL = 'gpt-6-sol';
-  const PROVIDERS = {
-    claude: { name: 'Claude', company: 'Anthropic', keyName: 'anthropicKey', keyHint: 'sk-ant-…', console: 'console.anthropic.com' },
-    openai: { name: 'OpenAI', company: 'OpenAI', keyName: 'openaiKey', keyHint: 'sk-…', console: 'platform.openai.com/api-keys' },
-  };
-  const providerId = () => (store.get('aiProvider') === 'openai' ? 'openai' : 'claude');
-  const provider = () => PROVIDERS[providerId()];
-  const aiName = () => provider().name;
-  const getKey = (id = providerId()) => store.get(PROVIDERS[id].keyName);
+  const getKey = () => store.get('openaiKey');
   const OPENAI_BACKUP_MODEL = 'gpt-6.1-sol'; // same price; tried if the key can't use the others
   // "GPT-6 Sol" -> "gpt-6-sol", so a display name typed in Settings still works.
   const modelId = (name) => name.trim().toLowerCase().replace(/\s+/g, '-');
   const openaiModel = () => modelId(store.get('openaiModel')) || OPENAI_DEFAULT_MODEL;
 
-  let sdkPromise;
-  async function claudeClient() {
-    const key = getKey('claude');
-    if (!key) throw new Error('Add your Anthropic API key in Settings first.');
-    sdkPromise ||= import(SDK_URL);
-    const { default: Anthropic } = await sdkPromise;
-    return new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
-  }
-
-  // Stream a reply from the chosen provider; onText gets the text so far. Returns the full text.
-  async function aiStream({ system, messages, maxTokens = 16000, effort = 'medium', onText = () => {} }) {
-    return providerId() === 'openai'
-      ? openaiStream({ system, messages, maxTokens, onText })
-      : claudeStream({ system, messages, maxTokens, effort, onText });
-  }
-
-  async function claudeStream({ system, messages, maxTokens, effort, onText }) {
-    const client = await claudeClient();
-    const stream = client.beta.messages.stream({
-      model: 'claude-opus-5-5',
-      max_tokens: maxTokens,
-      thinking: { type: 'adaptive' },
-      output_config: { effort },
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      system,
-      messages,
-    });
-    let text = '';
-    stream.on('text', (t) => { text += t; onText(text); });
-    const final = await stream.finalMessage();
-    if (final.stop_reason === 'refusal') throw new Error('Claude declined to answer this one. Try asking it a different way.');
-    return replyText(final.content);
-  }
-
-  // Anthropic-shaped message -> OpenAI Chat Completions message.
+  // Stored message -> OpenAI Chat Completions message.
   function toOpenAI({ role, content }) {
     if (typeof content === 'string') return { role, content };
     if (role === 'assistant') return { role, content: replyText(content) };
@@ -1320,8 +1276,9 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     }) };
   }
 
-  async function openaiStream({ system, messages, maxTokens, onText }) {
-    const key = getKey('openai');
+  // Stream a reply; onText gets the text so far. Returns the full text.
+  async function aiStream({ system, messages, maxTokens = 16000, onText = () => {} }) {
+    const key = getKey();
     if (!key) throw new Error('Add your OpenAI API key in Settings first.');
     const request = (model) => fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -1392,7 +1349,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
   }
 
   // Stream a reply, updating `onText` as it arrives; returns content blocks to store.
-  async function askClaude(idea, onText) {
+  async function askIdea(idea, onText) {
     const text = await aiStream({ system: IDEA_SYSTEM, messages: await ideaMessages(idea), onText });
     return [{ type: 'text', text }];
   }
@@ -1408,30 +1365,23 @@ Keep it conversational and reasonably short; use a few short headings or bullets
 
   // Shown on Ideas pages only when no key is saved; the key itself lives in Settings.
   const keyHint = () => (getKey() ? '' :
-    `<p class="small muted">To get replies, add your ${provider().company} API key in <a href="#/settings">Settings</a>.</p>`);
+    `<p class="small muted">To get replies, add your OpenAI API key in <a href="#/settings">Settings</a>.</p>`);
 
   function viewSettings() {
     app.innerHTML = `
       <h1>Settings</h1>
       <h2>AI assistant</h2>
-      <p class="small muted">Answers step questions, chats about Ideas and writes Course textbook pages. Keys are stored only in this browser and sent only to the company you pick. Each answer costs a little.</p>
-      <fieldset class="settings-provider">
-        <legend>Use</legend>
-        ${Object.entries(PROVIDERS).map(([pid, p]) => `
-        <label class="radio"><input type="radio" name="provider" value="${pid}"${providerId() === pid ? ' checked' : ''}> ${p.name}${pid === 'claude' ? ' (Anthropic)' : ''}</label>`).join('')}
-      </fieldset>
-      ${Object.entries(PROVIDERS).map(([pid, p]) => `
-      <h3>${p.company} API key</h3>
-      <p class="small muted">Get one at ${p.console}.</p>
+      <p class="small muted">Answers step questions, chats about Ideas and writes Course textbook pages. Your key is stored only in this browser and sent only to OpenAI. Each answer costs a little.</p>
+      <h3>OpenAI API key</h3>
+      <p class="small muted">Get one at platform.openai.com/api-keys.</p>
       <div class="row settings-key">
-        <input id="key-${pid}" type="password" placeholder="${getKey(pid) ? `Saved (ends in …${esc(getKey(pid).slice(-4))})` : p.keyHint}" autocomplete="off" aria-label="${p.company} API key">
-        ${getKey(pid) ? `<button type="button" class="danger" data-clear="${pid}">Remove</button>` : ''}
+        <input id="key-openai" type="password" placeholder="${getKey() ? `Saved (ends in …${esc(getKey().slice(-4))})` : 'sk-…'}" autocomplete="off" aria-label="OpenAI API key">
+        ${getKey() ? '<button type="button" class="danger" id="key-clear">Remove</button>' : ''}
       </div>
-      <p class="small muted">${getKey(pid) ? 'To replace it, paste a new key and save.' : 'No key saved yet.'}</p>
-      ${pid === 'openai' ? `
+      <p class="small muted">${getKey() ? 'To replace it, paste a new key and save.' : 'No key saved yet.'}</p>
       <label for="openai-model">OpenAI model</label>
       <input id="openai-model" type="text" value="${esc(openaiModel())}" placeholder="${OPENAI_DEFAULT_MODEL}" style="max-width:260px" autocomplete="off">
-      <p class="small muted">Leave as it is unless OpenAI renames its models. It needs to be one that can read photos, for Ideas and Course.</p>` : ''}`).join('')}
+      <p class="small muted">Leave as it is unless OpenAI renames its models. It needs to be one that can read photos, for Ideas and Course.</p>
       <div class="row" style="margin-top:12px">
         <button type="button" class="primary" id="ai-save">Save</button>
         <span class="saved-note" id="ai-note" role="status"></span>
@@ -1447,20 +1397,15 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     $('#import').onclick = () => $('#import-file').click();
     $('#import-file').onchange = (e) => importBackup(e.target.files[0]);
     $('#ai-save').onclick = () => {
-      store.set('aiProvider', $('input[name="provider"]:checked').value);
       // An empty box means "keep the saved key"; Remove clears it.
-      for (const [pid, p] of Object.entries(PROVIDERS)) {
-        const key = $(`#key-${pid}`).value.trim();
-        if (key) store.set(p.keyName, key);
-      }
+      const key = $('#key-openai').value.trim();
+      if (key) store.set('openaiKey', key);
       const m = modelId($('#openai-model').value);
       store.set('openaiModel', m && m !== OPENAI_DEFAULT_MODEL ? m : '');
       render().then(() => { const n = $('#ai-note'); if (n) n.textContent = 'Saved'; });
     };
-    app.querySelectorAll('[data-clear]').forEach((b) => b.onclick = () => {
-      store.set(PROVIDERS[b.dataset.clear].keyName, '');
-      render();
-    });
+    const clear = $('#key-clear');
+    if (clear) clear.onclick = () => { store.set('openaiKey', ''); render(); };
   }
 
   async function viewIdeas() {
@@ -1527,7 +1472,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       btn.disabled = true;
       $('#pending').innerHTML = '<div class="bubble muted">Looking…</div>';
       try {
-        const content = await askClaude(idea, (t) => { $('#pending').innerHTML = `<div class="bubble">${fmt(t)}</div>`; });
+        const content = await askIdea(idea, (t) => { $('#pending').innerHTML = `<div class="bubble">${fmt(t)}</div>`; });
         idea.messages.push({ role: 'assistant', content });
         await db.put('ideas', idea);
         $('#chat').innerHTML = bubbles();

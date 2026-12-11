@@ -462,9 +462,3 @@ label.todo { margin: 0; font-family: inherit; font-size: inherit; letter-spacing
 .asked-q { border-bottom: 1px solid var(--line); padding: 6px 0; }
 .asked-q summary { cursor: pointer; }
 .asked-q .qa-a { margin-top: 6px; }
-
-/* Settings: AI provider */
-.settings-provider { border: 1px solid var(--line); padding: 8px 14px 10px; margin: 10px 0 4px; display: flex; flex-wrap: wrap; gap: 6px 22px; }
-.settings-provider legend { font-family: var(--sans); font-size: 0.78rem; color: var(--muted); padding: 0 4px; }
-.settings-provider .radio { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 0.95rem; letter-spacing: 0; color: var(--ink); cursor: pointer; }
-.settings-provider input { width: 18px; height: 18px; accent-color: var(--ink); }
