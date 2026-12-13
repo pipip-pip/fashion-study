@@ -39,7 +39,7 @@
     ],
     grainline: [
       'First, straighten the fabric. Pull out one thread across the cut end and cut along the line it leaves. Fold the fabric in half so the two factory edges (selvedges) meet. It should lie flat, with no slanting ripples.',
-      'Lay out all the paper pattern pieces before you cut anything. Each has a long arrow (the grainline). Measure from the top of the arrow to the selvedge, then from the bottom. Both numbers must be the same.',
+      'Lay out all the paper pattern pieces before you cut anything. Each piece has a long arrow called the grainline. It must run in the same direction as the selvedge. To check, measure straight from each end of the arrow to the selvedge. Both numbers must be the same. If they differ, nudge the piece until they match.',
       'Follow the pattern\'s special notes. A "place on fold" edge goes exactly on the folded edge. Fuzzy fabrics with a direction (nap) and one-way prints need every piece pointing the same way. Stripes and checks may need to line up.',
       'Hold the paper down with pins or weights, keeping pins inside the seam allowance. Cut with long, smooth scissor strokes. Keep the fabric flat on the table; don\'t lift it.',
       'Before you take the paper off, copy every mark onto the fabric. At each notch, snip about 3 mm into the edge. Mark dart points and placement lines too.',

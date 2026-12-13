@@ -46,19 +46,67 @@
 
   /* ================= Grainline, cutting and marking ================= */
 
-  const fabricField = D.fabric(D.rect(24, 30, 272, 140), 'right');
-  const grainPiece = (angle = 0) => `<g transform="rotate(${angle} 160 96)">${paper('M110 56 H210 V140 H110 Z')}${D.grain(160, 128, 160, 68)}</g>`;
+  // Fabric for this lesson is drawn flat (no diagonal hatching), because hatching
+  // could be read as bias or grain direction. Which side faces up doesn't matter here.
+  const fabricField = D.fabric(D.rect(24, 30, 272, 140), 'flat');
+
+  /* Step 2 layout check. Every point is defined once, in 1360×870 design units
+   * (the units in the step's spec), and drawn at ¼ scale. Arrow, measurements,
+   * right-angle marks and labels are all drawn from these same points, and the
+   * "A = B" label is computed from the measured lengths, never typed in.
+   * tilt: degrees to rotate the pattern piece about its centre (the mistake panel). */
+  function grainLayout({ tilt = 0 } = {}) {
+    const k = 0.25;
+    const fab = { x1: 180, x2: 1180, y1: 228, y2: 742 };   // selvedge = bottom edge, y2
+    const piece = { x1: 400, x2: 960, y1: 330, y2: 600 };
+    const grainY = 450, grainX1 = 470, grainX2 = 890;
+    const c = [(piece.x1 + piece.x2) / 2, (piece.y1 + piece.y2) / 2];
+    const r = tilt * Math.PI / 180;
+    const rot = ([x, y]) => [c[0] + (x - c[0]) * Math.cos(r) - (y - c[1]) * Math.sin(r),
+      c[1] + (x - c[0]) * Math.sin(r) + (y - c[1]) * Math.cos(r)];
+    const sc = ([x, y]) => [x * k, y * k];
+
+    const selY = fab.y2;
+    const grainA = rot([grainX1, grainY]);                  // one end of the grain arrow
+    const grainB = rot([grainX2, grainY]);                  // the other end
+    const footA = [grainA[0], selY];                        // straight down to the selvedge
+    const footB = [grainB[0], selY];
+    const lenA = footA[1] - grainA[1], lenB = footB[1] - grainB[1];
+    const rel = Math.abs(lenA - lenB) <= 1 ? 'A = B' : lenA > lenB ? 'A > B' : 'A < B';
+    const corners = [[piece.x1, piece.y1], [piece.x2, piece.y1], [piece.x2, piece.y2], [piece.x1, piece.y2]].map(rot).map(sc);
+
+    const [ga, gb, fa, fb] = [grainA, grainB, footA, footB].map(sc);
+    const labelY = (selY - 52) * k;
+    // Right-angle marks sit on the inside of each measurement, toward the other one.
+    const inA = fb[0] > fa[0] ? 1 : -1;
+    const body = D.fabric(D.rect(fab.x1 * k, fab.y1 * k, (fab.x2 - fab.x1) * k, (fab.y2 - fab.y1) * k), 'flat')
+      + D.cut(`M${fab.x1 * k} ${selY * k} H${fab.x2 * k}`) + `<path class="dg-selvedge" d="M${fab.x1 * k} ${selY * k} H${fab.x2 * k}"/>`
+      + D.label((fab.x1 + fab.x2) / 2 * k, selY * k + 16, 'SELVEDGE', { anchor: 'middle', small: true })
+      + paper('M' + corners.map((p) => p.join(' ')).join(' L') + ' Z')
+      + D.grain(ga[0], ga[1], gb[0], gb[1])
+      + D.measure(ga[0], ga[1], fa[0], fa[1], '', { hi: true }) + D.measure(gb[0], gb[1], fb[0], fb[1], '', { hi: true })
+      + D.square(fa[0], fa[1], 0, -1, inA, 0, 5, { hi: true }) + D.square(fb[0], fb[1], 0, -1, -inA, 0, 5, { hi: true })
+      + D.label(fa[0] - 6 * inA, labelY, 'A', { anchor: inA > 0 ? 'end' : 'start', hi: true })
+      + D.label(fb[0] + 6 * inA, labelY, 'B', { anchor: inA > 0 ? 'start' : 'end', hi: true })
+      + D.label((fa[0] + fb[0]) / 2, labelY, rel, { anchor: 'middle', hi: true });
+    const alt = `Fabric lying flat with the selvedge along the bottom edge. A paper pattern piece sits on it with its grainline arrow ${
+      rel === 'A = B' ? 'running parallel to the selvedge' : 'tilted, not parallel to the selvedge'}. Measurement A runs from one end of the arrow straight down to the selvedge, and measurement B from the other end, both at right angles to the selvedge. ${
+      rel === 'A = B' ? 'A and B are the same length, so the piece is on grain.' : `A and B are different lengths (${rel}), so the piece is off-grain.`}`;
+    return { body, alt, rel, lenA, lenB, vb: '10 47.5 320 160' };
+  }
+  const grainOk = grainLayout();
+  const grainOff = grainLayout({ tilt: 8 });
+  if (grainOk.rel !== 'A = B') console.warn('Grainline step 2: A and B differ', grainOk.lenA, grainOk.lenB);
+
   LESSONS.grainline = {
     steps: [
       { caption: 'Straighten the fabric first. Pull a thread across the cut end, then fold selvedge to selvedge and check it lies flat, with no diagonal ripples.',
         svg: S('Fabric folded in half lengthwise with the selvedges lined up along the bottom and the fold along the top. The cut end on the left follows a pulled thread.',
-          D.fabric(D.rect(24, 40, 272, 120), 'right') + D.fold('M24 40 H296') + selvedge(160) + D.cut('M24 40 V160', { hi: true })
+          D.fabric(D.rect(24, 40, 272, 120), 'flat') + D.fold('M24 40 H296') + selvedge(160) + D.cut('M24 40 V160', { hi: true })
           + D.label(160, 32, 'fold', { anchor: 'middle', small: true }) + D.label(160, 180, 'selvedges together', { anchor: 'middle', small: true })
           + D.callout(24, 100, 40, 196, 'cut along a pulled thread', { anchor: 'start', hi: true })) },
-      { caption: 'Lay out every piece before you cut. Measure from each end of the grainline arrow to the selvedge: both distances must match.',
-        svg: S('A pattern piece on the fabric. Two measurements run from each end of its grainline arrow straight down to the selvedge and are the same length.',
-          fabricField + selvedge(170) + grainPiece() + `<path class="dg-measure-hi" d="M168 68 V170 M168 128 V170"/>`
-          + D.measure(186, 68, 186, 170, 'A') + D.measure(232, 128, 232, 170, 'B') + D.label(252, 100, 'A = B', { hi: true })) },
+      { caption: 'Lay out every piece before cutting. Measure perpendicular from each end of the grainline arrow to the selvedge; both distances must match so the piece is on grain.',
+        svg: S(grainOk.alt, grainOk.body, grainOk.vb) },
       { caption: 'Respect "place on fold" edges, nap and one-way prints, and pattern matching. One-way fabric? Every piece faces the same direction.',
         svg: S('Fabric with a fold on the left. One pattern piece sits against the fold with bracket arrows; two other pieces have direction arrows all pointing up.',
           fabricField + D.fold('M24 30 V170', { hi: true }) + paper('M24 50 H100 V150 H24') + D.arrow('M64 100 H30', { hi: true }) + D.label(30, 164, 'place on fold', { small: true })
@@ -79,8 +127,8 @@
     mistakes: [
       { text: 'Eyeballed the grainline? Measure both ends of the arrow to the selvedge, every time.',
         compare: D.compare(
-          S('A pattern piece placed at a slant, so its grainline arrow is not parallel to the selvedge.', fabricField + selvedge(170) + grainPiece(8)),
-          S('A pattern piece with its grainline arrow exactly parallel to the selvedge.', fabricField + selvedge(170) + grainPiece(0))) },
+          S(grainOff.alt, grainOff.body, grainOff.vb),
+          S(grainOk.alt, grainOk.body, grainOk.vb)) },
       { text: 'Edge came out distorted? You probably lifted the fabric while cutting. Keep it flat on the table.' },
       { text: 'Two left sides? Flip the pattern piece when cutting single-layer.' },
       { text: 'Guessing at the machine? Snip those notches and mark those points before you unpin. It saves time, promise.' },

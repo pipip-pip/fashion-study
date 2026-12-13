@@ -43,7 +43,9 @@ const DG = (() => {
 
   /* ---------- Fabric ---------- */
 
-  // A flat piece of fabric. side: 'right' (hatched) | 'wrong' (plain) | 'interfacing' (dotted).
+  // A flat piece of fabric. side: 'right' (hatched) | 'wrong' (plain) | 'interfacing' (dotted)
+  // | 'flat' (plain tan, no hatching: use when which side is up doesn't matter, e.g. layout
+  // and grain steps, where diagonal hatching could be misread as bias or grain direction).
   // flap: a folded layer lying on top (adds a soft shadow so it reads as raised).
   const fabric = (d, side = 'right', { hi, flap, extra = '' } = {}) =>
     `<path class="${cls('dg-fab', 'dg-' + side, hi && 'dg-hi-edge', flap && 'dg-flap')}" d="${d}" ${extra}/>`;
@@ -72,11 +74,16 @@ const DG = (() => {
   const fold = (d, { hi } = {}) => `<path class="${cls('dg-fold', hi && 'dg-hi')}" d="${d}"/>`;
   const guide = (d) => `<path class="dg-guideline" d="${d}"/>`;
 
-  // Grainline: double-headed arrow with a label.
+  // Grainline: double-headed arrow with a label. The arrow tips land exactly on
+  // (x1,y1) and (x2,y2), so measurements can start at those same points.
+  // dg-head draws its tip 2 marker units past the path end (refX 8 of 10), scaled by
+  // markerWidth/10 and the 1.5 stroke width: pull the path in by that much.
+  const TIP = 2 * (7 / 10) * 1.5;
   function grain(x1, y1, x2, y2) {
-    const a = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
+    const r = Math.atan2(y2 - y1, x2 - x1), a = r * 180 / Math.PI;
+    const dx = Math.cos(r) * TIP, dy = Math.sin(r) * TIP;
     const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-    return `<path class="dg-grain" d="M${x1} ${y1} L${x2} ${y2}" marker-start="url(#dg-head)" marker-end="url(#dg-head)"/>
+    return `<path class="dg-grain" d="M${x1 + dx} ${y1 + dy} L${x2 - dx} ${y2 - dy}" marker-start="url(#dg-head)" marker-end="url(#dg-head)"/>
       <text class="dg-label dg-small" transform="translate(${mx} ${my}) rotate(${a}) translate(0 -5)" text-anchor="middle">GRAIN</text>`;
   }
 
@@ -118,15 +125,20 @@ const DG = (() => {
     const ly = a === 'middle' || (x > l && x < r) ? (y < ty ? ty - 12 : ty + 4) : ty - 4;
     return `<path class="dg-leader" d="M${x} ${y} L${lx} ${ly}"/>${dot(x, y, { hi, bad })}${label(tx, ty, text, { anchor: a, hi })}`;
   }
-  // Measurement: thin line with end ticks and a value.
-  function measure(x1, y1, x2, y2, text, { above = true } = {}) {
+  // Measurement: thin line with end ticks and a value. text '' draws no value (label it
+  // separately). hi: this step's action (violet).
+  function measure(x1, y1, x2, y2, text, { above = true, hi } = {}) {
     const a = Math.atan2(y2 - y1, x2 - x1);
     const nx = -Math.sin(a) * 4, ny = Math.cos(a) * 4;
     const deg = a * 180 / Math.PI;
     const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-    return `<g class="dg-measure"><path d="M${x1} ${y1} L${x2} ${y2} M${x1 - nx} ${y1 - ny} L${x1 + nx} ${y1 + ny} M${x2 - nx} ${y2 - ny} L${x2 + nx} ${y2 + ny}"/>
-      <text class="dg-label dg-small" transform="translate(${mx} ${my}) rotate(${deg}) translate(0 ${above ? -6 : 13})" text-anchor="middle">${escA(text)}</text></g>`;
+    return `<g class="${cls('dg-measure', hi && 'dg-hi')}"><path d="M${x1} ${y1} L${x2} ${y2} M${x1 - nx} ${y1 - ny} L${x1 + nx} ${y1 + ny} M${x2 - nx} ${y2 - ny} L${x2 + nx} ${y2 + ny}"/>
+      ${text === '' ? '</g>' : `<text class="dg-label dg-small" transform="translate(${mx} ${my}) rotate(${deg}) translate(0 ${above ? -6 : 13})" text-anchor="middle">${escA(text)}</text></g>`}`;
   }
+  // Right-angle mark: a small square in the corner at (x,y), with legs of length s
+  // along unit directions (ux,uy) and (vx,vy).
+  const square = (x, y, ux, uy, vx, vy, s = 5, { hi } = {}) =>
+    `<path class="${cls('dg-square', hi && 'dg-hi')}" d="M${x + vx * s} ${y + vy * s} L${x + vx * s + ux * s} ${y + vy * s + uy * s} L${x + ux * s} ${y + uy * s}"/>`;
 
   /* ---------- Groups ---------- */
 
@@ -175,6 +187,6 @@ const DG = (() => {
 
   return {
     install, svg, fabric, rect, ply, stitch, cut, fold, guide, grain, arrow, ironIcon, notch, clip, pin, dot,
-    label, callout, measure, highlight, ghost, anim, compare, bez, at, offsetPath,
+    label, callout, measure, square, highlight, ghost, anim, compare, bez, at, offsetPath,
   };
 })();

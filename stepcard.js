@@ -116,6 +116,8 @@ const StepCard = (() => {
         '<strong>Purple</strong> = what you do in this step. Look here first.'],
       [has('dg-right'), box(D.fabric(D.rect(6, 4, 52, 24), 'right')),
         '<strong>Striped fabric</strong> = the good side (right side) is facing you.'],
+      [has('dg-flat'), box(D.fabric(D.rect(6, 4, 52, 24), 'flat')),
+        '<strong>Plain tan fabric</strong> = the fabric lying flat. Which side faces up doesn\'t matter in this step.'],
       [has('dg-wrong'), box(D.fabric(D.rect(6, 4, 52, 24), 'wrong')),
         '<strong>Plain pale fabric</strong> = the back (wrong side) is facing you.'],
       [has('dg-interfacing'), box(D.fabric(D.rect(6, 4, 52, 24), 'interfacing')),
@@ -148,6 +150,8 @@ const StepCard = (() => {
         '<strong>Small dark triangle</strong> = a notch, a mark that shows which points line up.'],
       [has('dg-measure', 'dg-measure-hi'), box(D.measure(8, 22, 56, 22, '1 cm')),
         '<strong>Line with little end bars</strong> = a measurement.'],
+      [has('dg-square'), box(D.square(20, 26, 0, -1, 1, 0, 8) + D.cut('M6 26 H58') + D.guide('M20 26 V4')),
+        '<strong>Small square corner</strong> = a right angle. Measure straight across to the edge, not on a slant.'],
       [has('dg-ghost'), box('<g class="dg-ghost">' + D.fabric(D.rect(6, 4, 52, 24), 'right') + '</g>'),
         '<strong>Faded part</strong> = fabric you cut away, or how it was before.'],
       [has('dg-ham'), box('<ellipse class="dg-ham" cx="32" cy="18" rx="26" ry="10"/>'),
@@ -174,6 +178,7 @@ const StepCard = (() => {
     const box = (body, alt) => `<svg class="dg dg-legend-icon" viewBox="0 0 64 32" role="img" aria-label="${esc(alt)}">${body}</svg>`;
     return [
       [box(D.fabric(D.rect(6, 4, 52, 24), 'right'), 'Hatched fabric swatch'), 'Right side of fabric', 'Warm fill with diagonal hatching'],
+      [box(D.fabric(D.rect(6, 4, 52, 24), 'flat'), 'Plain tan swatch'), 'Fabric, either side up', 'Warm fill, no hatching. Used where it doesn\'t matter which side faces up'],
       [box(D.fabric(D.rect(6, 4, 52, 24), 'wrong'), 'Plain fabric swatch'), 'Wrong side of fabric', 'Pale, plain fill'],
       [box(D.fabric(D.rect(6, 4, 52, 24), 'interfacing'), 'Dotted swatch'), 'Interfacing', 'Dotted fill'],
       [box(D.ply(6, 58, 9, 'right'), 'Two-band strip'), 'Layer in cross-section', 'One band per face: hatched band is the right side'],
@@ -191,6 +196,7 @@ const StepCard = (() => {
       [box(D.pin(10, 16, 44), 'Pin'), 'Pin', 'Round head with a shaft'],
       [box(D.stitch('M4 16 H60', { hi: true }), 'Thick violet dashed line'), 'Working on this now', 'Violet and thicker than the rest'],
       [box(D.measure(8, 22, 56, 22, '1 cm'), 'Line with end ticks'), 'Measurement', 'Thin line with end ticks'],
+      [box(D.square(20, 26, 0, -1, 1, 0, 8) + D.cut('M6 26 H58'), 'Small square corner'), 'Right angle', 'Small square in the corner: measure at 90° to the edge'],
     ];
   }
   function openLegend() {

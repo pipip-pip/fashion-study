@@ -129,6 +129,7 @@ Diagrams use only CSS variables, so they follow the light/dark theme automatical
 |---|---|
 | **Right side** of fabric | `--dg-right` fill **+ diagonal hatch** (45° lines) |
 | **Wrong side** of fabric | `--dg-wrong` fill, **plain**, no hatch |
+| Fabric, either side up | `--dg-right` fill, **no hatch** (`fabric(d, 'flat')`). Use for layout and grain steps, where diagonal hatching could be read as bias |
 | Interfacing | Light fill + **dot pattern** |
 | Cut line / raw edge | **Solid** line, 1.5 |
 | Tacking (temporary stitches) | **Long dashes** (14 on, 8 off) |
@@ -143,11 +144,28 @@ Diagrams use only CSS variables, so they follow the light/dark theme automatical
 | Clip / notch cut | Short solid line or V into the seam allowance |
 | Working on this now | `--dg-hi` stroke **+ a thicker line weight or a pulsing outline** |
 | Measurement | Thin line with end ticks and a value ("1 cm") |
+| Right angle | Small square in the corner (`square(…)`): measure at 90° to the edge |
 | Label / callout | Small sans text. A callout has a leader line to a dot |
 
 In **cross-sections**, each layer of fabric is drawn as a two-band strip: one band per face, using the same right side (hatched) and wrong side (plain) fills.
 
 Because every meaning has a shape or pattern as well as a colour, the diagrams still read in greyscale and for colour-blind viewers.
+
+### Geometry rules (every diagram)
+
+1. **Name every important point once** (arrow ends, measurement start and end points) and draw arrows, dimension lines and labels from those variables. Never hand-place a measurement line separately from the thing it measures. See `grainLayout()` in `lessons-more.js`.
+2. **Compute relationships before labelling them.** Only draw "A = B" if the lengths match within 1 unit; otherwise label "A > B" or "A < B". Build the alt text from the same computed values, because it's what the AI tutor reads.
+3. **Measurements start and end exactly on the features they measure**, and are perpendicular to the reference edge when they measure a distance.
+4. **No decorative marks that could read as sewing information** (grain direction, fold, cut line, stitch line). Every mark has one meaning, listed in "How to read this picture" (`readItems()` in `stepcard.js`).
+5. **Grainline arrows run parallel to the selvedge**, unless the step is explicitly about bias or crossgrain, and then the step text says so.
+
+### Self-check (fail the step on any "no")
+
+- Does every label and claim in the picture match the drawn geometry?
+- Does every term in the step text point to something visible in the picture (e.g. "each end of the arrow" → both ends are clearly marked)?
+- Do the text and picture use the same orientation words? Avoid top/bottom/left/right unless the picture matches. Prefer "each end", "toward the selvedge".
+- Would a beginner who copied the picture exactly get a correct result?
+- Is the sewing practice shown correct by standard home-sewing conventions?
 
 ### Mistake vs correct
 
@@ -194,3 +212,6 @@ Celebrations:
 Anything that looked technically questionable during a rewrite is listed here for the owner to decide. It is not silently changed.
 
 - **Set-in sleeve, ease-stitch position.** The textbook (Ch 14, p. 378) says to ease-stitch "slightly inside the seamline (not outside!)". That can be read as "in the seam allowance" or "on the garment side of the seamline". The card currently says and draws it *in the seam allowance, just beside the seamline*. Please confirm with your instructor or the book's figure 14.5b.
+- **Grainline, step 3 (nap / place on fold).** The "nap: all one way" arrows use the general move arrow, which the key describes as "move, fold, turn or sew in this direction". That's two meanings for one mark. Suggest a dedicated nap/direction symbol, and grainline arrows on the pieces.
+- **Grainline, step 4 (cutting).** The "long strokes" arrow uses the stitch arrow; the key reads it as "sew in this direction". Cutting isn't sewing.
+- **Grainline, step 5 (marking).** The piece is drawn right side up (hatched), but markings usually go on the wrong side. Confirm which side the lesson intends.

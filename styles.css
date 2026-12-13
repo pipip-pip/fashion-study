@@ -199,6 +199,7 @@ label.link { cursor: pointer; margin: 0; color: var(--accent); text-decoration: 
 .dg-fab { stroke: var(--dg-edge); stroke-width: 1.5; stroke-linejoin: round; }
 .dg-right { fill: url(#dg-pat-right); }
 .dg-wrong { fill: var(--dg-wrong); }
+.dg-flat { fill: var(--dg-right); }
 .dg-interfacing { fill: url(#dg-pat-interfacing); }
 .dg-band { stroke: none; }
 .dg-ply-edge { fill: none; stroke: var(--dg-edge); stroke-width: 1.2; }
@@ -248,6 +249,9 @@ label.link { cursor: pointer; margin: 0; color: var(--accent); text-decoration: 
 .dg-wrong.dg-flap { fill: color-mix(in srgb, var(--dg-wrong), var(--ink) 12%); }
 .dg-bad-mark { fill: none; stroke: var(--dg-bad); stroke-width: 2.2; stroke-linecap: round; }
 .dg-measure path { fill: none; stroke: var(--dg-guide); stroke-width: 1; }
+.dg-measure.dg-hi path { stroke: var(--dg-hi); stroke-width: 1.8; }
+.dg-square { fill: none; stroke: var(--dg-guide); stroke-width: 1.2; }
+.dg-square.dg-hi { stroke: var(--dg-hi); }
 .dg-label { font-family: var(--sans); font-size: 12px; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 3px; stroke-linejoin: round; }
 .dg-small { font-size: 11px; fill: var(--muted); }
 .dg-label.dg-hi-text { fill: var(--dg-hi); font-weight: 600; }
