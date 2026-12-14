@@ -106,6 +106,7 @@
     [/^\/garment\/([^/]+)$/, viewGarment, 'library'],
     [/^\/skills$/, viewSkills, 'skills'],
     [/^\/course$/, viewCourse, 'course'],
+    [/^\/finds$/, viewFindsBoard, 'course'],
     [/^\/lesson\/new$/, () => viewLessonForm(null), 'course'],
     [/^\/lesson\/([^/]+)\/edit$/, (id) => viewLessonForm(id), 'course'],
     [/^\/lesson\/([^/]+)$/, viewLesson, 'course'],
@@ -924,16 +925,16 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   }
   function normLesson(l) {
     const { notes, photos, files, todos, ...rest } = l;
-    return { ...rest, techniques: l.techniques || [], entries: entriesOf(l) };
+    return { ...rest, techniques: l.techniques || [], entries: entriesOf(l), finds: l.finds || [] };
   }
   const allLessons = async () => (await db.all('lessons')).map(normLesson);
-  const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url, ...(e.links || [])].filter(Boolean).join(' ');
+  const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url, ...(e.links || []), ...(e.pdfs || []).map((p) => p.name)].filter(Boolean).join(' ');
 
   async function viewCourse() {
     const lessons = (await allLessons()).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0));
     app.innerHTML = `
-      <div class="row spread"><h1>Course</h1><a class="btn primary" href="#/lesson/new">New lesson</a></div>
-      <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: drop in photos, links and rough notes from class, and OpenAI turns them into a textbook page for that lesson.</p>
+      <div class="row spread"><h1>Course</h1><div class="row"><a class="btn" href="#/finds">Research board</a><a class="btn primary" href="#/lesson/new">New lesson</a></div></div>
+      <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: drop in photos, PDFs (assignment briefs, handouts), links and rough notes from class, and OpenAI turns them into a textbook page for that lesson.</p>
       ${lessons.length ? `
       <div class="filters">
         <input id="c-q" type="search" placeholder="Search lessons and notes…" value="${esc(courseFilter.q)}" aria-label="Search lessons">
@@ -942,7 +943,7 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
 
     const paint = () => {
       const q = courseFilter.q.toLowerCase();
-      const shown = lessons.filter((l) => !q || [l.title, l.textbook?.text, ...l.entries.map(entryText)].join(' ').toLowerCase().includes(q));
+      const shown = lessons.filter((l) => !q || [l.title, l.textbook?.text, ...l.entries.map(entryText), ...l.finds.map(findText)].join(' ').toLowerCase().includes(q));
       const box = $('#lessons');
       if (!lessons.length) {
         box.innerHTML = `<div class="empty"><p>No lessons yet.</p><p>Make a folder for your next class, then add photos and notes to it as you go.</p></div>`;
@@ -951,9 +952,12 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
       if (!shown.length) { box.innerHTML = '<div class="empty">Nothing matches. Try another search.</div>'; return; }
       box.innerHTML = `<ul class="lesson-list">${shown.map((l) => {
           const pics = lessonPhotos(l).length;
+          const pdfs = lessonPdfs(l).length;
           const meta = [fmtDate(l.date),
             `${l.entries.length} upload${l.entries.length === 1 ? '' : 's'}`,
             pics && `${pics} photo${pics > 1 ? 's' : ''}`,
+            pdfs && `${pdfs} PDF${pdfs > 1 ? 's' : ''}`,
+            l.finds.length && `${l.finds.length} research find${l.finds.length > 1 ? 's' : ''}`,
             l.textbook ? '📖 textbook page' : ''].filter(Boolean).join(' · ');
           return `<li><a href="#/lesson/${l.id}"><span class="lesson-title">📁 ${esc(l.title || 'Untitled lesson')}</span>
             <span class="small muted">${esc(meta)}</span>
@@ -965,23 +969,29 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   }
 
   /* A lesson folder works like this:
-   *   1. You add uploads: each one is any mix of photos, links and a note ({ kind: 'upload', photos, links, text }).
+   *   1. You add uploads: each one is any mix of photos, PDFs, links and a note
+   *      ({ kind: 'upload', photos, pdfs: [{ name, blob }], links, text }). PDFs are sent to OpenAI whole.
    *   2. OpenAI turns all of them into the lesson's textbook page (l.textbook), laid out like a Skills card,
    *      filling in the explanations your notes skip. Your photos appear in it as figures.
    * Entries from the older one-kind-at-a-time folders still show under "What I uploaded". */
 
   const TEXTBOOK_SYSTEM = `You are an expert garment-construction and patternmaking tutor writing a personal textbook page for a student at the British Academy of Fashion Design.
-You'll get everything the student saved from one lesson: photos (numbered), links, and their own rough notes. Turn it into one clear, well-organised textbook page they can study from later.
+You'll get everything the student saved from one lesson: photos (numbered), PDFs (such as an assignment brief, handout or reading, numbered), links, and their own rough notes. Turn it into one clear, well-organised textbook page they can study from later.
 
 Rules:
 - Base the page on what they uploaded, and fill in what their notes skip: explain terms, give the reasons behind each step, add standard measurements, tolerances or tips a tutor would mention. Keep additions accurate and standard; if their notes and standard practice differ, follow their notes and briefly mention the common alternative.
 - Don't invent things that happened in class. If something in a photo or note is unclear, say so in "Questions to ask my tutor".
+- Read every PDF in full. Teach its content properly: turn handouts and readings into study notes, explaining the ideas rather than just summarising them.
+- If a PDF is an assignment or project brief, add the "The assignment" section: what you have to make or hand in, the deadline and format, how it will be marked, then a practical plan broken into stages, and the skills and techniques from the brief that the rest of the page teaches. Quote dates, word counts and requirements exactly as the brief gives them; never guess one.
+- When you rely on a PDF, say which one (e.g. "the brief, p. 2") so the student can check it.
 - You can't open the links; use the URL and any note beside it to say what each is likely for.
 - Put a photo in the page by writing [[photo N]] on its own line, right where it helps (N is the photo number). Use each photo at most once, and only where it's relevant.
 - Write in plain British English, second person ("you"), warm but concise.
 
 Use exactly this Markdown structure (skip a section only if there's truly nothing for it):
 ## What this lesson covered
+## The assignment
+(only if a PDF is an assignment or project brief)
 ## Key terms
 (bulleted: **term**: meaning)
 ## Step by step
@@ -993,7 +1003,7 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
 (bulleted, small concrete exercises)
 ## Questions to ask my tutor
 ## References
-(the links, each as a bullet: [title](url) – what it's for)`;
+(the PDFs by name and the links, each as a bullet: [title](url) – what it's for)`;
 
   // A tiny Markdown renderer for textbook pages: headings, lists, bold, links, photo figures.
   function renderTextbook(md, photoUrls) {
@@ -1034,18 +1044,31 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
   // Every photo in the lesson, oldest first, so "photo 3" keeps meaning the same picture.
   const lessonPhotos = (l) => [...l.entries].sort((a, b) => a.created - b.created)
     .flatMap((e) => (e.kind === 'upload' ? e.photos || [] : e.kind === 'photo' ? [e.blob] : []));
+  // Every PDF in the lesson, oldest first: { name, blob }. Older "file" entries count when they're PDFs.
+  const isPdf = (name, blob) => blob?.type === 'application/pdf' || /\.pdf$/i.test(name || '');
+  const lessonPdfs = (l) => [...l.entries].sort((a, b) => a.created - b.created)
+    .flatMap((e) => (e.kind === 'upload' ? e.pdfs || [] : e.kind === 'file' && isPdf(e.name, e.blob) ? [{ name: e.name, blob: e.blob }] : []));
+  const PDF_MAX_MB = 30; // OpenAI caps the files in one request at about 50 MB in total
   // Changes whenever the uploads do, so we can tell if the textbook is out of date.
   const uploadsStamp = (l) => l.entries.map((e) => `${e.id}:${e.edited || e.created}`).sort().join('|');
 
   async function writeTextbook(l, onText) {
     const photos = lessonPhotos(l).slice(0, 20);
+    const pdfs = lessonPdfs(l);
     const content = [];
+    let pdfBytes = 0;
+    for (const [i, p] of pdfs.entries()) {
+      pdfBytes += p.blob.size;
+      if (pdfBytes > 45 * 1024 * 1024) throw new Error(`the PDFs in this lesson add up to more than OpenAI accepts at once (about 45 MB). Remove one, or save a smaller copy, then try again`);
+      content.push({ type: 'text', text: `PDF ${i + 1}: ${p.name}` });
+      content.push({ type: 'file', name: p.name || `document-${i + 1}.pdf`, data: await blobToBase64(p.blob) });
+    }
     for (const [i, b] of photos.entries()) {
       content.push({ type: 'text', text: `Photo ${i + 1}:` });
       content.push({ type: 'image', source: { type: 'base64', media_type: b.type || 'image/jpeg', data: await blobToBase64(b) } });
     }
     const notes = [...l.entries].sort((a, b) => a.created - b.created).map((e) => {
-      if (e.kind === 'upload') return [e.text, ...(e.links || []).map((u) => `Link: ${u}`)].filter(Boolean).join('\n');
+      if (e.kind === 'upload') return [e.text, ...(e.pdfs || []).map((p) => `PDF attached: ${p.name}`), ...(e.links || []).map((u) => `Link: ${u}`)].filter(Boolean).join('\n');
       if (e.kind === 'link') return `Link: ${e.url}${e.caption ? ` (${e.caption})` : ''}`;
       if (e.kind === 'note') return [e.title, e.text].filter(Boolean).join('\n');
       if (e.kind === 'todo') return `To practise: ${e.text}`;
@@ -1056,22 +1079,34 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
     content.push({ type: 'text', text: `Lesson: ${l.title || 'Untitled'}${l.date ? ` (${l.date})` : ''}
 ${techs.length ? `Techniques covered: ${techs.join(', ')}\n` : ''}
 My notes and links:
-${notes || '(no written notes, only photos)'}
+${notes || `(no written notes, only ${pdfs.length ? 'PDFs' : 'photos'})`}
 
 Write my textbook page for this lesson.` });
 
     return aiStream({ system: TEXTBOOK_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 32000, onText });
   }
 
-  async function viewLesson(id) {
+  async function viewLesson(rawId) {
+    const [id, query] = rawId.split('?');
+    const focus = new URLSearchParams(query || '').get('find'); // open Research at this find
     const raw = await db.get('lessons', id);
     if (!raw) return notFound('Lesson');
     const l = normLesson(raw);
     if (!raw.entries) await db.put('lessons', l); // finish converting an older lesson
     let editing = null;  // entry id being edited, or 'new'
     let writing = null;  // streamed textbook text while OpenAI is writing
-    let tab = l.textbook ? 'book' : 'uploads';
+    let tab = focus ? 'research' : l.textbook ? 'book' : 'uploads';
     const save = async () => { l.updated = Date.now(); await db.put('lessons', l); };
+    const findTag = { tag: '' };
+    let pendingFocus = focus;
+    // Repaint when a find being filed in the background comes back.
+    findsChanged = (lessonId, finds) => {
+      if (lessonId !== l.id) return;
+      l.finds = finds;
+      if (tab === 'research') paint();
+    };
+    cleanups.push(() => { findsChanged = null; });
+    resumeFiling(l);
 
     const linkLine = (u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(u))} ↗</a>`;
     const entryView = async (e) => {
@@ -1083,6 +1118,7 @@ Write my textbook page for this lesson.` });
         const pics = await Promise.all((e.photos || []).map(async (b, i) =>
           `<button type="button" class="lesson-pic" data-zoom="${e.id}" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>`));
         return `${when}${pics.length ? `<div class="upload-pics">${pics.join('')}</div>` : ''}
+          ${(e.pdfs || []).length ? `<ul class="upload-links">${e.pdfs.map((p) => `<li><a href="${urlFor(p.blob)}" target="_blank" rel="noopener">📄 ${esc(p.name)}</a></li>`).join('')}</ul>` : ''}
           ${e.text ? `<p class="notes">${esc(e.text)}</p>` : ''}
           ${(e.links || []).length ? `<ul class="upload-links">${e.links.map((u) => `<li>${linkLine(u)}</li>`).join('')}</ul>` : ''}${actions}`;
       }
@@ -1098,24 +1134,30 @@ Write my textbook page for this lesson.` });
     const uploadForm = (e = {}) => `<div class="entry entry-form">
         <label>Photos${e.id ? ' (adds to the ones already here)' : ''}</label>
         <input type="file" accept="image/*" multiple id="u-photos">
+        <label for="u-pdfs">PDFs${e.id ? ' (adds to the ones already here)' : ''}</label>
+        <input type="file" accept="application/pdf,.pdf" multiple id="u-pdfs">
+        <p class="small muted">Assignment briefs, handouts, readings. OpenAI reads the whole PDF, text and pictures, up to ${PDF_MAX_MB} MB each.</p>
         <label for="u-text">Notes</label>
         <textarea id="u-text" placeholder="Anything: what the tutor said, measurements, what each photo shows, rough bullet points…">${esc(e.text)}</textarea>
         <label for="u-links">Links (one per line)</label>
         <textarea id="u-links" rows="3" placeholder="https://…">${esc((e.links || []).join('\n'))}</textarea>
         ${e.id && (e.photos || []).length ? `<label class="todo small"><input type="checkbox" id="u-clear"> Remove this upload's ${e.photos.length} existing photo(s)</label>` : ''}
+        ${e.id && (e.pdfs || []).length ? `<label class="todo small"><input type="checkbox" id="u-clear-pdfs"> Remove this upload's ${e.pdfs.length} existing PDF(s)</label>` : ''}
         <div class="row" style="margin-top:10px"><button type="button" class="primary" id="u-save">${e.id ? 'Save' : 'Add to lesson'}</button>
         <button type="button" id="u-cancel">Cancel</button></div></div>`;
 
     const textbookHtml = async () => {
       if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, []) || `<p class="muted">OpenAI is reading your uploads…</p>`}</div>`;
       if (!l.textbook) return `<div class="empty"><p>No textbook page yet.</p>
-        <p>${l.entries.length ? `Your uploads are ready. Write the page and OpenAI will organise them into a study page, adding the explanations your notes skip.` : 'Add photos, links and notes from the lesson first.'}</p></div>`;
+        <p>${l.entries.length ? `Your uploads are ready. Write the page and OpenAI will organise them into a study page, adding the explanations your notes skip.` : 'Add photos, PDFs, links and notes from the lesson first.'}</p></div>`;
       const urls = await Promise.all(lessonPhotos(l).map(thumbOf));
       return `<p class="muted small">Written by AI from your uploads, ${new Date(l.textbook.written).toLocaleDateString()}. Check anything important with your tutor.</p>
         <div class="card-body textbook">${renderTextbook(l.textbook.text, urls)}</div>`;
     };
 
     const paint = async () => {
+      const draft = $('#f-raw')?.value; // keep a half-typed find across repaints
+      const typing = document.activeElement?.id === 'f-raw';
       const sorted = [...l.entries].sort((a, b) => b.created - a.created);
       const cards = await Promise.all(sorted.map(async (e) => (editing === e.id
         ? uploadForm(e) : `<div class="entry">${await entryView(e)}</div>`)));
@@ -1132,8 +1174,9 @@ Write my textbook page for this lesson.` });
         <div class="seg" role="tablist">
           <button type="button" data-view="book"${tab === 'book' ? ' class="primary"' : ''}>Textbook page</button>
           <button type="button" data-view="uploads"${tab === 'uploads' ? ' class="primary"' : ''}>What I uploaded (${l.entries.length})</button>
+          <button type="button" data-view="research"${tab === 'research' ? ' class="primary"' : ''}>Research (${l.finds.length})</button>
         </div>
-        ${tab === 'book' ? `
+        ${tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
           <div class="row" style="margin:14px 0">
             ${canWrite ? `<button type="button" class="primary" id="write">${l.textbook ? 'Update from my uploads' : 'Write my textbook page'}</button>` : ''}
             ${writing !== null ? '<span class="muted small">Writing… this takes a minute or two.</span>' : ''}
@@ -1141,13 +1184,16 @@ Write my textbook page for this lesson.` });
           </div>
           ${keyHint()}
           <div id="book">${await textbookHtml()}</div>` : `
-          <div style="margin:14px 0">${editing === 'new' ? uploadForm() : '<button type="button" class="primary" id="add">+ Add photos, links or notes</button>'}</div>
-          <div class="entries">${cards.join('') || '<div class="empty">Nothing here yet. Add photos of the board, your samples, handouts, links and quick notes from class.</div>'}</div>`}`;
+          <div style="margin:14px 0">${editing === 'new' ? uploadForm() : '<button type="button" class="primary" id="add">+ Add photos, PDFs, links or notes</button>'}</div>
+          <div class="entries">${cards.join('') || '<div class="empty">Nothing here yet. Add photos of the board, your samples, assignment briefs and handouts (PDF), links and quick notes from class.</div>'}</div>`}`;
+      if (draft && $('#f-raw')) $('#f-raw').value = draft;
+      if (typing) $('#f-raw')?.focus();
       wire();
     };
 
     const wire = () => {
       $$('[data-view]').forEach((b) => { b.onclick = () => { tab = b.dataset.view; paint(); }; });
+      if (tab === 'research') wireResearch(l, findTag, paint);
       if ($('#add')) $('#add').onclick = () => { editing = 'new'; paint().then(() => $('#u-text').focus()); };
       $$('[data-edit]').forEach((b) => { b.onclick = () => { editing = b.dataset.edit; paint(); }; });
       $$('[data-del]').forEach((b) => { b.onclick = async () => {
@@ -1175,6 +1221,7 @@ Write my textbook page for this lesson.` });
         writing = null;
         paint();
       };
+      if (pendingFocus && tab === 'research') { const id = pendingFocus; pendingFocus = null; setTimeout(() => flashFind(id), 50); }
 
       if (!$('#u-save')) return;
       $('#u-cancel').onclick = () => { editing = null; paint(); };
@@ -1183,16 +1230,23 @@ Write my textbook page for this lesson.` });
         const links = $('#u-links').value.split(/\s+/).map((s) => s.trim()).filter(Boolean)
           .map((u) => (/^https?:\/\//i.test(u) ? u : `https://${u}`));
         const files = [...$('#u-photos').files];
-        if (editing === 'new' && !text && !links.length && !files.length) return $('#u-text').focus();
+        const pdfFiles = [...$('#u-pdfs').files];
+        if (editing === 'new' && !text && !links.length && !files.length && !pdfFiles.length) return $('#u-text').focus();
+        const notPdf = pdfFiles.find((f) => !isPdf(f.name, f));
+        if (notPdf) return alert(`"${notPdf.name}" isn't a PDF. Add pictures under Photos instead.`);
+        const tooBig = pdfFiles.find((f) => f.size > PDF_MAX_MB * 1024 * 1024);
+        if (tooBig) return alert(`"${tooBig.name}" is over ${PDF_MAX_MB} MB, too big for OpenAI to read. Save a smaller copy (e.g. Preview › File › Export › Reduce File Size) and add that.`);
         try {
           const photos = await Promise.all(files.map(shrink));
-          if (photos.length) navigator.storage?.persist?.().catch(() => {});
+          const pdfs = pdfFiles.map((f) => ({ name: f.name, blob: new Blob([f], { type: 'application/pdf' }) }));
+          if (photos.length || pdfs.length) navigator.storage?.persist?.().catch(() => {});
           if (editing === 'new') {
-            l.entries.push({ id: uid(), kind: 'upload', photos, links, text, created: Date.now() });
+            l.entries.push({ id: uid(), kind: 'upload', photos, pdfs, links, text, created: Date.now() });
           } else {
             const e = l.entries.find((x) => x.id === editing);
             const kept = $('#u-clear')?.checked ? [] : e.photos || [];
-            Object.assign(e, { text, links, photos: [...kept, ...photos], edited: Date.now() });
+            const keptPdfs = $('#u-clear-pdfs')?.checked ? [] : e.pdfs || [];
+            Object.assign(e, { text, links, photos: [...kept, ...photos], pdfs: [...keptPdfs, ...pdfs], edited: Date.now() });
           }
           await save();
           editing = null;
@@ -1229,6 +1283,7 @@ Write my textbook page for this lesson.` });
 
     $('#l-save').onclick = async () => {
       const record = { ...l,
+        finds: (raw && (await db.get('lessons', l.id))?.finds) || l.finds, // may have been filed meanwhile
         title: $('#l-title').value.trim(),
         date: $('#l-date').value,
         techniques: $$('.tech-picks input:checked').map((c) => c.value),
@@ -1247,6 +1302,296 @@ Write my textbook page for this lesson.` });
     };
   }
 
+  /* ---------- Research finds ----------
+   * The little things you pick up while researching an assignment: a word, a name, a quote, a link.
+   * Paste them raw into a lesson's Research tab. Each one is saved at once, then OpenAI files it
+   * as a card (what it is, why it might matter, a few tags) and connects it to related finds
+   * from any lesson. Stored on the lesson as l.finds:
+   *   { id, raw, created, status: 'filing' | 'filed' | 'raw',
+   *     title, kind, gist, why, tags, url, related: [find ids], techniques: [technique ids] }
+   * Connections show both ways: if A lists B as related, B shows A too.
+   */
+
+  const FIND_KINDS = { term: 'Term', person: 'Person', brand: 'Brand', technique: 'Technique', fabric: 'Fabric',
+    history: 'History', reference: 'Reference', idea: 'Idea', fact: 'Fact' };
+
+  const FINDS_SYSTEM = `You file research finds for a fashion design student at the British Academy of Fashion Design. While researching an assignment they copy little things that caught their eye: a word, a name, a phrase, a quote, a link, usually with no explanation. Turn what they pasted into tidy reference cards they'll enjoy browsing later, and connect each card to what they've already saved.
+
+Reply with JSON only, in this shape:
+{"finds":[{"quote":"","title":"","kind":"","gist":"","why":"","tags":[],"url":"","related":[],"techniques":[]}]}
+
+Rules:
+- Usually one card. Make several only when the paste clearly holds separate, unrelated things. A link and the words next to it belong together. "quote" is the exact part of the paste that card is about.
+- "title": the thing's name, short (e.g. "Charles James", "Bias binding", "Deconstruction"). Use the paste's own wording where it works.
+- "kind": one of term, person, brand, technique, fabric, history, reference, idea, fact.
+- "gist": 1 or 2 short sentences on what it is, in plain British English, talking to "you". Only standard, well-known facts. If you don't recognise it or it's ambiguous, say so plainly instead of guessing.
+- "why": one short line on why it might matter for this lesson or assignment, or "" if there's no clear link. Don't force one.
+- "tags": 1 to 3 short lowercase topic tags. Reuse tags already in use whenever they fit, so related cards group together.
+- "url": a link from the quote, exactly as pasted, or "". Never make up a URL. You can't open links: judge them from the URL and the words around them.
+- "related": ids of saved finds that genuinely connect (same person or label, same technique or material, influence, same era or movement). Only real connections; [] is fine.
+- "techniques": ids from the app's technique list that the find is directly about; usually [].`;
+
+  const findText = (f) => [f.title, f.gist, f.why, f.raw, f.url, ...(f.tags || [])].filter(Boolean).join(' ');
+  const urlsIn = (s) => (String(s || '').match(/https?:\/\/[^\s<>"'\])]+|\bwww\.[^\s<>"'\])]+/gi) || [])
+    .map((u) => (/^https?:/i.test(u) ? u : `https://${u}`));
+
+  // Every find in every lesson: id -> { f, l }.
+  async function findIndex() {
+    const map = new Map();
+    for (const l of await allLessons()) for (const f of l.finds) map.set(f.id, { f, l });
+    return map;
+  }
+  // Read, change and write one lesson in a single transaction, so background filing never loses an edit.
+  async function updateLesson(id, fn) {
+    const d = await dbReady;
+    return new Promise((resolve, reject) => {
+      const t = d.transaction('lessons', 'readwrite');
+      const s = t.objectStore('lessons');
+      let out = null;
+      const r = s.get(id);
+      r.onsuccess = () => {
+        if (!r.result) return;
+        out = normLesson(r.result);
+        fn(out);
+        out.updated = Date.now();
+        s.put(out);
+      };
+      t.oncomplete = () => resolve(out);
+      t.onerror = t.onabort = () => reject(t.error);
+    });
+  }
+
+  const filing = new Set();       // find ids OpenAI is working on now
+  const findErrors = new Map();   // find id -> friendly error from the last try
+  let findsChanged = null;        // set by an open lesson page so it can repaint
+
+  async function changeFinds(lessonId, fn) {
+    const l = await updateLesson(lessonId, (x) => { x.finds = fn(x.finds); });
+    if (l) findsChanged?.(lessonId, l.finds);
+    return l;
+  }
+
+  function parseFinds(text, raw, known) {
+    const data = JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
+    const list = (Array.isArray(data) ? data : data.finds || []).filter((c) => c && c.title);
+    if (!list.length) throw new Error('OpenAI sent back no cards');
+    const str = (v, n) => String(v ?? '').trim().slice(0, n);
+    const pasted = urlsIn(raw);
+    return list.slice(0, 12).map((c) => {
+      const quote = str(c.quote, 4000);
+      const url = pasted.includes(str(c.url, 2000)) ? str(c.url, 2000) : urlsIn(quote)[0] || (list.length === 1 ? pasted[0] || '' : '');
+      return {
+        raw: list.length === 1 ? raw : quote || raw,
+        title: str(c.title, 120), gist: str(c.gist, 700), why: str(c.why, 300),
+        kind: FIND_KINDS[c.kind] ? c.kind : 'fact',
+        tags: [...new Set((Array.isArray(c.tags) ? c.tags : []).map((t) => str(t, 30).toLowerCase().replace(/^#/, '')).filter(Boolean))].slice(0, 4),
+        url,
+        related: [...new Set(Array.isArray(c.related) ? c.related : [])].filter((id) => known.has(id)).slice(0, 8),
+        techniques: (Array.isArray(c.techniques) ? c.techniques : []).filter((id) => TECH[id]).slice(0, 3),
+      };
+    });
+  }
+
+  // Ask OpenAI to file one find. Saves the result itself; the page repaints through findsChanged.
+  async function fileFind(lessonId, findId) {
+    if (filing.has(findId)) return;
+    filing.add(findId);
+    findErrors.delete(findId);
+    try {
+      const index = await findIndex();
+      const me = index.get(findId);
+      if (!me) return;
+      const { f, l } = me;
+      const others = [...index.values()].filter((x) => x.f.id !== findId && x.f.status === 'filed')
+        .sort((a, b) => b.f.created - a.f.created).slice(0, 250);
+      const tags = [...new Set(others.flatMap((x) => x.f.tags || []))];
+      const brief = l.textbook?.text.match(/## The assignment\n([\s\S]*?)(?=\n## |$)/)?.[1]?.trim().slice(0, 1500);
+      const prompt = `Lesson: ${l.title || 'Untitled'}
+${brief ? `The assignment (from this lesson's textbook page):\n${brief}\n` : ''}
+Techniques in the app (id: name):
+${TECHNIQUES.map((t) => `${t.id}: ${t.name}`).join('\n')}
+
+Tags already in use: ${tags.join(', ') || '(none yet)'}
+
+Finds already saved (id | title | tags | lesson):
+${others.map((x) => `${x.f.id} | ${x.f.title} | ${(x.f.tags || []).join(', ')} | ${x.l.title || 'Untitled'}`).join('\n') || '(none yet)'}
+
+What I just pasted:
+"""
+${f.raw}
+"""`;
+      const text = await aiStream({ system: FINDS_SYSTEM, messages: [{ role: 'user', content: prompt }], maxTokens: 6000, json: true });
+      const cards = parseFinds(text, f.raw, new Set(others.map((x) => x.f.id)));
+      await changeFinds(lessonId, (finds) => {
+        const at = finds.findIndex((x) => x.id === findId);
+        if (at < 0) return finds; // deleted while OpenAI was working
+        const made = cards.map((c, i) => ({ ...c, id: i ? uid() : findId, created: f.created + i, status: 'filed' }));
+        return [...finds.slice(0, at), ...made, ...finds.slice(at + 1)];
+      });
+    } catch (err) {
+      console.error(err);
+      findErrors.set(findId, err instanceof SyntaxError ? 'OpenAI\'s reply came back garbled. Try again.' : askError(err));
+      filing.delete(findId);
+      await changeFinds(lessonId, (finds) => finds.map((x) => (x.id === findId ? { ...x, status: 'raw' } : x)));
+    } finally {
+      filing.delete(findId);
+    }
+  }
+  // Finds left half-filed (page closed mid-way) get another go when you come back.
+  function resumeFiling(l) {
+    if (!getKey()) return;
+    l.finds.filter((f) => f.status === 'filing' && !filing.has(f.id)).forEach((f) => fileFind(l.id, f.id));
+  }
+
+  // Connections both ways, oldest first, skipping finds that were deleted.
+  function connectionsOf(f, index) {
+    const ids = new Set(f.related || []);
+    for (const { f: g } of index.values()) if ((g.related || []).includes(f.id)) ids.add(g.id);
+    ids.delete(f.id);
+    return [...ids].map((id) => index.get(id)).filter(Boolean).sort((a, b) => a.f.created - b.f.created);
+  }
+
+  function findCard(f, l, index, { showLesson = false } = {}) {
+    const actions = `<div class="entry-actions small">
+      ${f.status === 'raw' ? `<button type="button" class="link" data-refile="${f.id}" data-lesson="${l.id}">${findErrors.has(f.id) ? 'Try again' : 'File it'}</button>` : ''}
+      <button type="button" class="link" data-fdel="${f.id}" data-lesson="${l.id}">Delete</button></div>`;
+    const from = showLesson ? `<a class="small find-from" href="#/lesson/${l.id}?find=${f.id}">📁 ${esc(l.title || 'Untitled lesson')}</a>` : '';
+    const link = f.url ? `<a class="find-url small" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(f.url))} ↗</a>` : '';
+    if (f.status !== 'filed') {
+      const busy = f.status === 'filing' && getKey();
+      return `<article class="find find-raw" id="find-${f.id}">
+        ${from}<p class="notes">${esc(f.raw)}</p>${link}
+        <p class="small muted">${busy ? 'Filing this…' : findErrors.get(f.id) || (getKey() ? 'Not filed yet.' : 'Saved as you pasted it. Add your OpenAI key in <a href="#/settings">Settings</a> to have it filed.')}</p>
+        ${actions}</article>`;
+    }
+    const links = connectionsOf(f, index);
+    return `<article class="find" id="find-${f.id}">
+      <div class="find-head"><span class="find-kind">${esc(FIND_KINDS[f.kind] || 'Find')}</span>${from}</div>
+      <h3>${esc(f.title)}</h3>
+      ${f.gist ? `<p>${esc(f.gist)}</p>` : ''}
+      ${f.why ? `<p class="find-why small">${esc(f.why)}</p>` : ''}
+      ${link}
+      ${(f.tags || []).length ? `<div class="chips">${f.tags.map((t) => `<button type="button" class="chip find-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
+      ${links.length || (f.techniques || []).length ? `<div class="find-links small"><span class="muted">Connects to</span>
+        ${(f.techniques || []).filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join('')}
+        ${links.map((x) => `<a href="#/lesson/${x.l.id}?find=${x.f.id}" data-goto="${x.f.id}">${esc(x.f.title || x.f.raw.slice(0, 40))}</a>${x.l.id !== l.id ? `<span class="muted"> (${esc(x.l.title || 'Untitled')})</span>` : ''}`).join('<span class="muted"> · </span>')}</div>` : ''}
+      <details class="small find-pasted"><summary>What I pasted</summary><p class="notes">${esc(f.raw)}</p></details>
+      ${actions}</article>`;
+  }
+
+  const tagFilter = (finds, state) => {
+    const tags = [...new Set(finds.flatMap((f) => f.tags || []))].sort();
+    if (!tags.length) return '';
+    return `<div class="chips find-filter">
+      <button type="button" class="chip${state.tag ? '' : ' on'}" data-filter="">All</button>
+      ${tags.map((t) => `<button type="button" class="chip${state.tag === t ? ' on' : ''}" data-filter="${esc(t)}">#${esc(t)}</button>`).join('')}</div>`;
+  };
+
+  async function researchHtml(l, state) {
+    const index = await findIndex();
+    const finds = [...l.finds].sort((a, b) => b.created - a.created);
+    const shown = finds.filter((f) => !state.tag || (f.tags || []).includes(state.tag));
+    return `
+      <div class="entry entry-form find-paste">
+        <label for="f-raw">Paste something you found</label>
+        <textarea id="f-raw" rows="3" placeholder="A word, a name, a quote, a link… no need to explain it."></textarea>
+        <div class="row" style="margin-top:8px"><button type="button" class="primary" id="f-add">Add</button>
+          <span class="small muted">Pasting into the empty box adds it straight away. Type first if you want to add your own words, then press Add (or ⌘↵).</span></div>
+      </div>
+      ${keyHint()}
+      ${finds.some((f) => f.status === 'filed') ? '<p class="small muted">Cards are written by AI from what you pasted. Check anything you\'ll rely on.</p>' : ''}
+      ${tagFilter(finds, state)}
+      ${finds.length ? `<div class="finds">${shown.map((f) => findCard(f, l, index)).join('')}</div>`
+        : '<div class="empty"><p>No finds yet.</p><p>While you research, paste in anything that catches your eye. Each one becomes a card, linked to related finds from your other lessons.</p></div>'}`;
+  }
+
+  async function addFind(l, raw) {
+    raw = raw.trim();
+    if (!raw) return null;
+    const f = { id: uid(), raw, created: Date.now(), status: getKey() ? 'filing' : 'raw', url: urlsIn(raw)[0] || '' };
+    const saved = await changeFinds(l.id, (finds) => [...finds, f]);
+    if (saved && getKey()) fileFind(l.id, f.id);
+    return f;
+  }
+
+  function flashFind(id) {
+    const el = document.getElementById(`find-${id}`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    el.classList.remove('flash');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('flash');
+  }
+
+  // Handlers shared by a lesson's Research tab and the Research board.
+  function wireFindCards(state, paint) {
+    $$('[data-filter]').forEach((b) => { b.onclick = () => { state.tag = b.dataset.filter; paint(); }; });
+    $$('.find-tag').forEach((b) => { b.onclick = () => { state.tag = b.dataset.tag; paint(); }; });
+    $$('[data-fdel]').forEach((b) => { b.onclick = async () => {
+      if (!confirm('Delete this find? This can\'t be undone.')) return;
+      await changeFinds(b.dataset.lesson, (finds) => finds.filter((x) => x.id !== b.dataset.fdel));
+      paint();
+    }; });
+    $$('[data-refile]').forEach((b) => { b.onclick = async () => {
+      if (!getKey()) { location.hash = '#/settings'; return; }
+      await changeFinds(b.dataset.lesson, (finds) => finds.map((x) => (x.id === b.dataset.refile ? { ...x, status: 'filing' } : x)));
+      fileFind(b.dataset.lesson, b.dataset.refile);
+      paint();
+    }; });
+    // A connection on this page: scroll to it instead of reloading.
+    $$('[data-goto]').forEach((a) => { a.onclick = (e) => {
+      if (!document.getElementById(`find-${a.dataset.goto}`)) return;
+      e.preventDefault();
+      flashFind(a.dataset.goto);
+    }; });
+  }
+
+  function wireResearch(l, state, paint) {
+    wireFindCards(state, paint);
+    const box = $('#f-raw');
+    const add = async () => {
+      const text = box.value;
+      if (!text.trim()) return box.focus();
+      box.value = '';
+      state.tag = '';
+      await addFind(l, text);
+      $('#f-raw')?.focus();
+    };
+    $('#f-add').onclick = add;
+    box.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } };
+    box.onpaste = () => { if (!box.value.trim()) setTimeout(add, 0); };
+  }
+
+  const boardFilter = { tag: '', q: '' };
+  async function viewFindsBoard() {
+    const paint = async () => {
+      const index = await findIndex();
+      const all = [...index.values()].sort((a, b) => b.f.created - a.f.created);
+      all.forEach(({ f, l }) => { if (f.status === 'filing' && !filing.has(f.id) && getKey()) fileFind(l.id, f.id); });
+      const q = boardFilter.q.toLowerCase();
+      const shown = all.filter(({ f }) => (!boardFilter.tag || (f.tags || []).includes(boardFilter.tag))
+        && (!q || findText(f).toLowerCase().includes(q)));
+      const typing = document.activeElement?.id === 'fb-q';
+      app.innerHTML = `
+        <p class="small"><a href="#/course">← Course</a></p>
+        <h1>Research board</h1>
+        <p class="muted">Everything you've pasted while researching, from every lesson. Tap a tag to see what goes together, or follow a card's connections.</p>
+        ${all.length ? `<div class="filters"><input id="fb-q" type="search" placeholder="Search finds…" value="${esc(boardFilter.q)}" aria-label="Search finds"></div>
+          ${tagFilter(all.map((x) => x.f), boardFilter)}
+          ${shown.length ? `<div class="finds">${shown.map(({ f, l }) => findCard(f, l, index, { showLesson: true })).join('')}</div>`
+            : '<div class="empty">Nothing matches. Try another search or tag.</div>'}`
+          : '<div class="empty"><p>No finds yet.</p><p>Open a lesson, go to Research, and paste in anything useful you come across.</p></div>'}`;
+      if ($('#fb-q')) {
+        $('#fb-q').oninput = (e) => { boardFilter.q = e.target.value; paint(); };
+        if (typing) { const i = $('#fb-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+      }
+      wireFindCards(boardFilter, paint);
+    };
+    findsChanged = () => paint();
+    cleanups.push(() => { findsChanged = null; });
+    await paint();
+  }
+
   /* ---------- Ideas (casual: reference photos in, OpenAI's thoughts out) ---------- */
 
   const IDEA_SYSTEM = `You are a friendly, experienced sewist and patternmaker chatting with someone who is learning garment construction.
@@ -1254,9 +1599,10 @@ They share reference photos of something they'd like to make. Reply casually and
 Keep it conversational and reasonably short; use a few short headings or bullets only when they help. If something can't be seen in the photo, say so rather than guessing.`;
 
   /* ---------- AI (OpenAI) ----------
-   * Every AI feature (step questions, Ideas, Course textbook pages) goes through
-   * aiStream(). Messages are { role, content: string | blocks }, with text and
-   * base64 image blocks (the shape saved ideas use), converted by toOpenAI().
+   * Every AI feature (step questions, Ideas, Course textbook pages, research finds) goes through
+   * aiStream(). Messages are { role, content: string | blocks }, with text,
+   * base64 image blocks (the shape saved ideas use) and base64 PDF blocks
+   * ({ type: 'file', name, data }), converted by toOpenAI().
    * The key stays in this browser and is sent only to OpenAI.
    */
   const store = {
@@ -1277,12 +1623,13 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     return { role, content: content.flatMap((b) => {
       if (b.type === 'text') return [{ type: 'text', text: b.text }];
       if (b.type === 'image') return [{ type: 'image_url', image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` } }];
+      if (b.type === 'file') return [{ type: 'file', file: { filename: b.name, file_data: `data:application/pdf;base64,${b.data}` } }];
       return [];
     }) };
   }
 
   // Stream a reply; onText gets the text so far. Returns the full text.
-  async function aiStream({ system, messages, maxTokens = 16000, onText = () => {} }) {
+  async function aiStream({ system, messages, maxTokens = 16000, onText = () => {}, json = false }) {
     const key = getKey();
     if (!key) throw new Error('Add your OpenAI API key in Settings first.');
     const request = (model) => fetch('https://api.openai.com/v1/chat/completions', {
@@ -1292,6 +1639,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
         model,
         stream: true,
         max_completion_tokens: maxTokens,
+        ...(json ? { response_format: { type: 'json_object' } } : {}),
         messages: [{ role: 'system', content: system }, ...messages.map(toOpenAI)],
       }),
     });
@@ -1376,7 +1724,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     app.innerHTML = `
       <h1>Settings</h1>
       <h2>AI assistant</h2>
-      <p class="small muted">Answers step questions, chats about Ideas and writes Course textbook pages. Your key is stored only in this browser and sent only to OpenAI. Each answer costs a little.</p>
+      <p class="small muted">Answers step questions, chats about Ideas, writes Course textbook pages and files your research finds. Your key is stored only in this browser and sent only to OpenAI. Each answer costs a little.</p>
       <h3>OpenAI API key</h3>
       <p class="small muted">Get one at platform.openai.com/api-keys.</p>
       <div class="row settings-key">
@@ -1386,7 +1734,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       <p class="small muted">${getKey() ? 'To replace it, paste a new key and save.' : 'No key saved yet.'}</p>
       <label for="openai-model">OpenAI model</label>
       <input id="openai-model" type="text" value="${esc(openaiModel())}" placeholder="${OPENAI_DEFAULT_MODEL}" style="max-width:260px" autocomplete="off">
-      <p class="small muted">Leave as it is unless OpenAI renames its models. It needs to be one that can read photos, for Ideas and Course.</p>
+      <p class="small muted">Leave as it is unless OpenAI renames its models. It needs to be one that can read photos and PDFs, for Ideas and Course.</p>
       <div class="row" style="margin-top:12px">
         <button type="button" class="primary" id="ai-save">Save</button>
         <span class="saved-note" id="ai-note" role="status"></span>
@@ -1607,9 +1955,10 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     const backup = { app: 'fashion-study', version: 1, exported: new Date().toISOString(),
       garments: await db.all('garments'), photos, cardUser: await db.all('cardUser'),
       lessons: await Promise.all((await allLessons()).map(async (l) => ({ ...l,
-        entries: await Promise.all(l.entries.map(async ({ blob, photos, ...e }) => ({ ...e,
+        entries: await Promise.all(l.entries.map(async ({ blob, photos, pdfs, ...e }) => ({ ...e,
           ...(blob ? { data: await blobToDataUrl(blob) } : {}),
-          ...(photos ? { photos: await Promise.all(photos.map(blobToDataUrl)) } : {}) }))) }))) };
+          ...(photos ? { photos: await Promise.all(photos.map(blobToDataUrl)) } : {}),
+          ...(pdfs ? { pdfs: await Promise.all(pdfs.map(async (p) => ({ name: p.name, data: await blobToDataUrl(p.blob) }))) } : {}) }))) }))) };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: 'application/json' }));
     a.download = `fashion-study-backup-${backup.exported.slice(0, 10)}.json`;
@@ -1625,9 +1974,10 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       if (!confirm(`Import ${backup.garments.length} garment(s) and ${(backup.lessons || []).length} lesson(s)? Items already here with the same id will be replaced; nothing else is removed.`)) return;
       const photos = (backup.photos || []).map((p) => ({ id: p.id, garmentId: p.garmentId, blob: dataUrlToBlob(p.data) }));
       const lessons = (backup.lessons || []).map((l) => ({ ...l,
-        entries: (l.entries || []).map(({ data, photos, ...e }) => ({ ...e,
+        entries: (l.entries || []).map(({ data, photos, pdfs, ...e }) => ({ ...e,
           ...(data ? { blob: dataUrlToBlob(data) } : {}),
-          ...(photos ? { photos: photos.map(dataUrlToBlob) } : {}) })) }));
+          ...(photos ? { photos: photos.map(dataUrlToBlob) } : {}),
+          ...(pdfs ? { pdfs: pdfs.map((p) => ({ name: p.name, blob: dataUrlToBlob(p.data) })) } : {}) })) }));
       await tx(['garments', 'photos', 'cardUser', 'lessons'], 'readwrite', (gs, ps, cs, ls) => {
         backup.garments.forEach((g) => gs.put(g));
         photos.forEach((p) => ps.put(p));
