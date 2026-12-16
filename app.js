@@ -107,6 +107,7 @@
     [/^\/skills$/, viewSkills, 'skills'],
     [/^\/course$/, viewCourse, 'course'],
     [/^\/finds$/, viewFindsBoard, 'course'],
+    [/^\/topic\/([^/]+)$/, viewTopic, 'course'],
     [/^\/lesson\/new$/, () => viewLessonForm(null), 'course'],
     [/^\/lesson\/([^/]+)\/edit$/, (id) => viewLessonForm(id), 'course'],
     [/^\/lesson\/([^/]+)$/, viewLesson, 'course'],
@@ -931,7 +932,7 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url, ...(e.links || []), ...(e.pdfs || []).map((p) => p.name)].filter(Boolean).join(' ');
 
   async function viewCourse() {
-    const lessons = (await allLessons()).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0));
+    const lessons = (await allLessons()).filter((l) => !l.topic).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0));
     app.innerHTML = `
       <div class="row spread"><h1>Course</h1><div class="row"><a class="btn" href="#/finds">Research board</a><a class="btn primary" href="#/lesson/new">New lesson</a></div></div>
       <p class="muted">Your British Academy of Fashion Design notebook. Each lesson is a folder: drop in photos, PDFs (assignment briefs, handouts), links and rough notes from class, and OpenAI turns them into a textbook page for that lesson.</p>
@@ -1091,6 +1092,7 @@ Write my textbook page for this lesson.` });
     const focus = new URLSearchParams(query || '').get('find'); // open Research at this find
     const raw = await db.get('lessons', id);
     if (!raw) return notFound('Lesson');
+    if (raw.topic) { location.replace(`#/topic/${rawId}`); return; }
     const l = normLesson(raw);
     if (!raw.entries) await db.put('lessons', l); // finish converting an older lesson
     let editing = null;  // entry id being edited, or 'new'
@@ -1310,10 +1312,124 @@ Write my textbook page for this lesson.` });
    *   { id, raw, created, status: 'filing' | 'filed' | 'raw',
    *     title, kind, gist, why, tags, url, related: [find ids], techniques: [technique ids] }
    * Connections show both ways: if A lists B as related, B shows A too.
+   *
+   * A find can also carry files: { files: [{ name, type, blob }] } (pictures, videos, PDFs, EPUBs).
+   *
+   * Research topics (your own research, e.g. "Beading") are lessons with { topic: true }: they
+   * hold only finds, stay off the Course list, and have their own page at #/topic/<id>.
+   * Their finds also track whether you've tried them:
+   *   stage: 'found' | 'try' | 'tried', verdict: '' | 'keep' | 'skip', triedNote
    */
 
   const FIND_KINDS = { term: 'Term', person: 'Person', brand: 'Brand', technique: 'Technique', fabric: 'Fabric',
     history: 'History', reference: 'Reference', idea: 'Idea', fact: 'Fact' };
+
+  // Filters over a topic find's progress. A find with no stage yet counts as 'found'.
+  const STAGES = [['found', 'Found'], ['try', 'Want to try'], ['tried', 'Tried'], ['keep', 'Keep'], ['skip', 'Skip']];
+  const stageOf = (f) => f.stage || 'found';
+  const inStage = (f, s) => !s || (s === 'keep' || s === 'skip' ? stageOf(f) === 'tried' && f.verdict === s : stageOf(f) === s);
+  const findHref = (l, f) => (l.topic ? `#/topic/${l.id}` : `#/lesson/${l.id}`) + (f ? `?find=${f.id}` : '');
+
+  /* Files on a find. Pictures are shrunk like other photos; everything else is kept whole. */
+  const EPUB_TYPE = 'application/epub+zip';
+  const fileKind = (x) => {
+    const t = x.type || '';
+    if (t.startsWith('image/')) return 'image';
+    if (t.startsWith('video/')) return 'video';
+    if (t === 'application/pdf' || /\.pdf$/i.test(x.name || '')) return 'pdf';
+    if (t === EPUB_TYPE || /\.epub$/i.test(x.name || '')) return 'epub';
+    return '';
+  };
+  const FIND_FILE_ACCEPT = 'image/*,video/*,application/pdf,.pdf,application/epub+zip,.epub';
+  async function toFindFiles(list) {
+    const out = [];
+    for (const f of list) {
+      const kind = fileKind(f);
+      if (!kind) throw new Error(`"${f.name}" isn't a picture, video, PDF or EPUB`);
+      if (kind === 'pdf' && f.size > PDF_MAX_MB * 1024 * 1024) throw new Error(`"${f.name}" is over ${PDF_MAX_MB} MB, too big for OpenAI to read. Save a smaller copy and add that`);
+      const type = kind === 'pdf' ? 'application/pdf' : kind === 'epub' ? EPUB_TYPE : f.type;
+      // Copy the bytes: a File only points at the original on disk, which stops working after a reload.
+      out.push({ name: f.name, type: kind === 'image' ? 'image/jpeg' : type,
+        blob: kind === 'image' ? await shrink(f) : new Blob([await f.arrayBuffer()], { type }) });
+    }
+    return out;
+  }
+
+  /* EPUB text, so OpenAI can read a book you saved. An EPUB is a zip of web pages: read the zip's
+   * directory, unpack the pages in reading order (the OPF "spine") and keep their text. */
+  async function unzip(blob) {
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    const v = new DataView(buf.buffer);
+    let end = buf.length - 22;
+    while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
+    if (end < 0) throw new Error('not a zip file');
+    const files = new Map();
+    let p = v.getUint32(end + 16, true);
+    for (let n = v.getUint16(end + 10, true); n > 0 && v.getUint32(p, true) === 0x02014b50; n--) {
+      const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true);
+      const nameLen = v.getUint16(p + 28, true), skip = nameLen + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+      const local = v.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nameLen));
+      files.set(name, { method, at: local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true), size });
+      p += 46 + skip;
+    }
+    return async (name) => {
+      const e = files.get(name);
+      if (!e) return null;
+      const raw = buf.subarray(e.at, e.at + e.size);
+      if (e.method === 0) return new TextDecoder().decode(raw);
+      const out = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return new Response(out).text();
+    };
+  }
+  async function epubText(blob, max = 60000) {
+    const read = await unzip(blob);
+    const xml = (s) => new DOMParser().parseFromString(s, 'application/xml');
+    const opfPath = xml(await read('META-INF/container.xml') || '').querySelector('rootfile')?.getAttribute('full-path');
+    if (!opfPath) throw new Error('no book contents found');
+    const opf = xml(await read(opfPath) || '');
+    const dir = opfPath.includes('/') ? opfPath.replace(/[^/]*$/, '') : '';
+    const meta = (tag) => opf.getElementsByTagNameNS('*', tag)[0]?.textContent.trim() || '';
+    const hrefs = Object.fromEntries([...opf.getElementsByTagNameNS('*', 'item')].map((i) => [i.getAttribute('id'), i.getAttribute('href')]));
+    let text = '';
+    for (const ref of opf.getElementsByTagNameNS('*', 'itemref')) {
+      const href = hrefs[ref.getAttribute('idref')];
+      if (!href) continue;
+      const path = new URL(decodeURIComponent(href.split('#')[0]), `https://x/${dir}`).pathname.slice(1);
+      const page = await read(path);
+      if (!page) continue;
+      text += new DOMParser().parseFromString(page, 'text/html').body?.textContent.replace(/\s+/g, ' ').trim() + '\n\n';
+      if (text.length > max) break;
+    }
+    return { title: meta('title'), author: meta('creator'), text: text.slice(0, max), cut: text.length > max };
+  }
+
+  // A find's files as message blocks for OpenAI. Videos can't be sent, so they're named only.
+  async function findFileBlocks(files) {
+    const blocks = [];
+    let bytes = 0;
+    for (const [i, x] of (files || []).entries()) {
+      const kind = fileKind(x);
+      const label = `Attached ${i + 1}: ${x.name || kind}`;
+      if (kind === 'image' || kind === 'pdf') {
+        bytes += x.blob.size;
+        if (bytes > 45 * 1024 * 1024) { blocks.push({ type: 'text', text: `${label} (too large to send with the rest)` }); continue; }
+        blocks.push({ type: 'text', text: label });
+        blocks.push(kind === 'pdf' ? { type: 'file', name: x.name || 'document.pdf', data: await blobToBase64(x.blob) }
+          : { type: 'image', source: { type: 'base64', media_type: x.blob.type || 'image/jpeg', data: await blobToBase64(x.blob) } });
+      } else if (kind === 'epub') {
+        try {
+          const b = await epubText(x.blob);
+          blocks.push({ type: 'text', text: `${label}, an EPUB book${b.title ? `: "${b.title}"` : ''}${b.author ? ` by ${b.author}` : ''}. ${b.cut ? 'The opening of its text' : 'Its text'}:\n"""\n${b.text}\n"""` });
+        } catch {
+          blocks.push({ type: 'text', text: `${label}, an EPUB book (its text couldn't be read)` });
+        }
+      } else {
+        blocks.push({ type: 'text', text: `${label}, a video you can't watch: judge it from its name and the note` });
+      }
+    }
+    return blocks;
+  }
 
   const FINDS_SYSTEM = `You file research finds for a fashion design student at the British Academy of Fashion Design. While researching an assignment they copy little things that caught their eye: a word, a name, a phrase, a quote, a link, usually with no explanation. Turn what they pasted into tidy reference cards they'll enjoy browsing later, and connect each card to what they've already saved.
 
@@ -1329,7 +1445,9 @@ Rules:
 - "tags": 1 to 3 short lowercase topic tags. Reuse tags already in use whenever they fit, so related cards group together.
 - "url": a link from the quote, exactly as pasted, or "". Never make up a URL. You can't open links: judge them from the URL and the words around them.
 - "related": ids of saved finds that genuinely connect (same person or label, same technique or material, influence, same era or movement). Only real connections; [] is fine.
-- "techniques": ids from the app's technique list that the find is directly about; usually [].`;
+- "techniques": ids from the app's technique list that the find is directly about; usually [].
+- Sometimes they attach pictures, a PDF, a video or an EPUB book, with or without words. Then make exactly one card about what's attached, and base it on what you can actually see or read (e.g. name the stitch or bead technique a photo shows). Put "" in "quote".
+- Sometimes it's their own research topic (e.g. "Beading") rather than a lesson. Then "why" is one short line on what it would take to try it (materials, how hard, what to practise first), or "".`;
 
   const findText = (f) => [f.title, f.gist, f.why, f.raw, f.url, ...(f.tags || [])].filter(Boolean).join(' ');
   const urlsIn = (s) => (String(s || '').match(/https?:\/\/[^\s<>"'\])]+|\bwww\.[^\s<>"'\])]+/gi) || [])
@@ -1406,7 +1524,7 @@ Rules:
         .sort((a, b) => b.f.created - a.f.created).slice(0, 250);
       const tags = [...new Set(others.flatMap((x) => x.f.tags || []))];
       const brief = l.textbook?.text.match(/## The assignment\n([\s\S]*?)(?=\n## |$)/)?.[1]?.trim().slice(0, 1500);
-      const prompt = `Lesson: ${l.title || 'Untitled'}
+      const prompt = `${l.topic ? 'My own research topic' : 'Lesson'}: ${l.title || 'Untitled'}
 ${brief ? `The assignment (from this lesson's textbook page):\n${brief}\n` : ''}
 Techniques in the app (id: name):
 ${TECHNIQUES.map((t) => `${t.id}: ${t.name}`).join('\n')}
@@ -1416,16 +1534,17 @@ Tags already in use: ${tags.join(', ') || '(none yet)'}
 Finds already saved (id | title | tags | lesson):
 ${others.map((x) => `${x.f.id} | ${x.f.title} | ${(x.f.tags || []).join(', ')} | ${x.l.title || 'Untitled'}`).join('\n') || '(none yet)'}
 
-What I just pasted:
-"""
-${f.raw}
-"""`;
-      const text = await aiStream({ system: FINDS_SYSTEM, messages: [{ role: 'user', content: prompt }], maxTokens: 6000, json: true });
+${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything, just attached the files below.'}`;
+      const files = await findFileBlocks(f.files);
+      const content = files.length ? [{ type: 'text', text: prompt }, ...files] : prompt;
+      const text = await aiStream({ system: FINDS_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 6000, json: true });
       const cards = parseFinds(text, f.raw, new Set(others.map((x) => x.f.id)));
       await changeFinds(lessonId, (finds) => {
         const at = finds.findIndex((x) => x.id === findId);
         if (at < 0) return finds; // deleted while OpenAI was working
-        const made = cards.map((c, i) => ({ ...c, id: i ? uid() : findId, created: f.created + i, status: 'filed' }));
+        const cur = finds[at]; // the saved find, with any progress made while OpenAI was working
+        const keep = { files: cur.files, stage: cur.stage, verdict: cur.verdict, triedNote: cur.triedNote };
+        const made = cards.map((c, i) => ({ ...c, ...(i ? {} : keep), id: i ? uid() : findId, created: f.created + i, status: 'filed' }));
         return [...finds.slice(0, at), ...made, ...finds.slice(at + 1)];
       });
     } catch (err) {
@@ -1451,31 +1570,58 @@ ${f.raw}
     return [...ids].map((id) => index.get(id)).filter(Boolean).sort((a, b) => a.f.created - b.f.created);
   }
 
+  // Attached pictures, videos, PDFs and EPUBs. PDFs open in the browser; EPUBs download (they open in Books).
+  function findFilesHtml(f) {
+    const files = (f.files || []).map((x, i) => ({ ...x, i, kind: fileKind(x) }));
+    if (!files.length) return '';
+    const pics = files.filter((x) => x.kind === 'image');
+    const vids = files.filter((x) => x.kind === 'video');
+    const docs = files.filter((x) => x.kind === 'pdf' || x.kind === 'epub');
+    return `${pics.length ? `<div class="find-pics">${pics.map((x) => `<button type="button" class="lesson-pic" data-fzoom="${f.id}" data-i="${x.i}"><img src="${urlFor(x.blob)}" alt="${esc(x.name || 'Attached picture')}"></button>`).join('')}</div>` : ''}
+      ${vids.map((x) => `<video src="${urlFor(x.blob)}" controls preload="metadata" playsinline></video>`).join('')}
+      ${docs.length ? `<ul class="upload-links small">${docs.map((x) => `<li><a href="${urlFor(x.blob)}" target="_blank" rel="noopener"${x.kind === 'epub' ? ` download="${esc(x.name || 'book.epub')}"` : ''}>${x.kind === 'epub' ? '📘' : '📄'} ${esc(x.name || x.kind.toUpperCase())}</a></li>`).join('')}</ul>` : ''}`;
+  }
+
+  // Found → Want to try → Tried, then Keep or Skip with a note on how it went. Topic finds only.
+  function progressHtml(f, l) {
+    if (!l.topic) return '';
+    const s = stageOf(f);
+    const btn = (attr, v, label, on) => `<button type="button" class="chip${on ? ' on' : ''}" ${attr}="${v}" data-find="${f.id}" data-lesson="${l.id}" aria-pressed="${on}">${label}</button>`;
+    return `<div class="find-progress">
+      <div class="chips">${STAGES.slice(0, 3).map(([v, label]) => btn('data-stage', v, label, s === v)).join('')}</div>
+      ${s === 'tried' ? `<div class="chips">${btn('data-verdict', 'keep', 'Keep', f.verdict === 'keep')}${btn('data-verdict', 'skip', 'Skip', f.verdict === 'skip')}</div>
+        <textarea class="find-tried-note" rows="2" data-find="${f.id}" data-lesson="${l.id}" placeholder="How did it go? (materials, what worked, what you'd change)">${esc(f.triedNote)}</textarea>` : ''}
+    </div>`;
+  }
+
   function findCard(f, l, index, { showLesson = false } = {}) {
     const actions = `<div class="entry-actions small">
       ${f.status === 'raw' ? `<button type="button" class="link" data-refile="${f.id}" data-lesson="${l.id}">${findErrors.has(f.id) ? 'Try again' : 'File it'}</button>` : ''}
       <button type="button" class="link" data-fdel="${f.id}" data-lesson="${l.id}">Delete</button></div>`;
-    const from = showLesson ? `<a class="small find-from" href="#/lesson/${l.id}?find=${f.id}">📁 ${esc(l.title || 'Untitled lesson')}</a>` : '';
+    const from = showLesson ? `<a class="small find-from" href="${findHref(l, f)}">${l.topic ? '🧵' : '📁'} ${esc(l.title || (l.topic ? 'Untitled topic' : 'Untitled lesson'))}</a>` : '';
     const link = f.url ? `<a class="find-url small" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(f.url))} ↗</a>` : '';
+    const verdict = l.topic && stageOf(f) === 'tried' && f.verdict ? ` find-${f.verdict}` : '';
     if (f.status !== 'filed') {
       const busy = f.status === 'filing' && getKey();
-      return `<article class="find find-raw" id="find-${f.id}">
-        ${from}<p class="notes">${esc(f.raw)}</p>${link}
-        <p class="small muted">${busy ? 'Filing this…' : findErrors.get(f.id) || (getKey() ? 'Not filed yet.' : 'Saved as you pasted it. Add your OpenAI key in <a href="#/settings">Settings</a> to have it filed.')}</p>
-        ${actions}</article>`;
+      return `<article class="find find-raw${verdict}" id="find-${f.id}">
+        ${from}${f.raw ? `<p class="notes">${esc(f.raw)}</p>` : ''}${findFilesHtml(f)}${link}
+        <p class="small muted">${busy ? 'Filing this…' : findErrors.get(f.id) || (getKey() ? 'Not filed yet.' : 'Saved as you added it. Add your OpenAI key in <a href="#/settings">Settings</a> to have it filed.')}</p>
+        ${progressHtml(f, l)}${actions}</article>`;
     }
     const links = connectionsOf(f, index);
-    return `<article class="find" id="find-${f.id}">
+    return `<article class="find${verdict}" id="find-${f.id}">
       <div class="find-head"><span class="find-kind">${esc(FIND_KINDS[f.kind] || 'Find')}</span>${from}</div>
       <h3>${esc(f.title)}</h3>
+      ${findFilesHtml(f)}
       ${f.gist ? `<p>${esc(f.gist)}</p>` : ''}
       ${f.why ? `<p class="find-why small">${esc(f.why)}</p>` : ''}
       ${link}
       ${(f.tags || []).length ? `<div class="chips">${f.tags.map((t) => `<button type="button" class="chip find-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
       ${links.length || (f.techniques || []).length ? `<div class="find-links small"><span class="muted">Connects to</span>
         ${(f.techniques || []).filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join('')}
-        ${links.map((x) => `<a href="#/lesson/${x.l.id}?find=${x.f.id}" data-goto="${x.f.id}">${esc(x.f.title || x.f.raw.slice(0, 40))}</a>${x.l.id !== l.id ? `<span class="muted"> (${esc(x.l.title || 'Untitled')})</span>` : ''}`).join('<span class="muted"> · </span>')}</div>` : ''}
-      <details class="small find-pasted"><summary>What I pasted</summary><p class="notes">${esc(f.raw)}</p></details>
+        ${links.map((x) => `<a href="${findHref(x.l, x.f)}" data-goto="${x.f.id}">${esc(x.f.title || x.f.raw.slice(0, 40) || 'Untitled find')}</a>${x.l.id !== l.id ? `<span class="muted"> (${esc(x.l.title || 'Untitled')})</span>` : ''}`).join('<span class="muted"> · </span>')}</div>` : ''}
+      ${progressHtml(f, l)}
+      ${f.raw ? `<details class="small find-pasted"><summary>What I pasted</summary><p class="notes">${esc(f.raw)}</p></details>` : ''}
       ${actions}</article>`;
   }
 
@@ -1487,17 +1633,26 @@ ${f.raw}
       ${tags.map((t) => `<button type="button" class="chip${state.tag === t ? ' on' : ''}" data-filter="${esc(t)}">#${esc(t)}</button>`).join('')}</div>`;
   };
 
+  // Found / Want to try / Tried / Keep / Skip, with counts. state.stage '' means all.
+  const stageFilter = (finds, state) => `<div class="chips find-filter find-stages">
+      <button type="button" class="chip${state.stage ? '' : ' on'}" data-stagefilter="">All (${finds.length})</button>
+      ${STAGES.map(([v, label]) => `<button type="button" class="chip${state.stage === v ? ' on' : ''}" data-stagefilter="${v}">${label} (${finds.filter((f) => inStage(f, v)).length})</button>`).join('')}</div>`;
+
   async function researchHtml(l, state) {
     const index = await findIndex();
     const finds = [...l.finds].sort((a, b) => b.created - a.created);
-    const shown = finds.filter((f) => !state.tag || (f.tags || []).includes(state.tag));
+    const shown = finds.filter((f) => (!state.tag || (f.tags || []).includes(state.tag)) && (!l.topic || inStage(f, state.stage)));
+    const pending = state.files || [];
     return `
       <div class="entry entry-form find-paste">
         <label for="f-raw">Paste something you found</label>
         <textarea id="f-raw" rows="3" placeholder="A word, a name, a quote, a link… no need to explain it."></textarea>
         <div class="row" style="margin-top:8px"><button type="button" class="primary" id="f-add">Add</button>
-          <span class="small muted">Pasting into the empty box adds it straight away. Type first if you want to add your own words, then press Add (or ⌘↵).</span></div>
+          <label class="btn">Attach files…<input type="file" accept="${FIND_FILE_ACCEPT}" multiple id="f-files" hidden></label>
+          ${pending.length ? `<span class="small">${pending.length} file${pending.length > 1 ? 's' : ''} ready: ${esc(pending.map((x) => x.name).join(', '))} · <button type="button" class="link" id="f-files-clear">Remove</button></span>` : ''}</div>
+        <p class="small muted" style="margin-top:6px">Pasting into the empty box adds it straight away. Type first if you want to add your own words, then press Add (or ⌘↵). Attach pictures, videos, PDFs or EPUBs (books) to go with it.</p>
       </div>
+      ${l.topic ? stageFilter(finds, state) : ''}
       ${keyHint()}
       ${finds.some((f) => f.status === 'filed') ? '<p class="small muted">Cards are written by AI from what you pasted. Check anything you\'ll rely on.</p>' : ''}
       ${tagFilter(finds, state)}
@@ -1505,10 +1660,12 @@ ${f.raw}
         : '<div class="empty"><p>No finds yet.</p><p>While you research, paste in anything that catches your eye. Each one becomes a card, linked to related finds from your other lessons.</p></div>'}`;
   }
 
-  async function addFind(l, raw) {
+  async function addFind(l, raw, files = []) {
     raw = raw.trim();
-    if (!raw) return null;
-    const f = { id: uid(), raw, created: Date.now(), status: getKey() ? 'filing' : 'raw', url: urlsIn(raw)[0] || '' };
+    if (!raw && !files.length) return null;
+    const f = { id: uid(), raw, created: Date.now(), status: getKey() ? 'filing' : 'raw', url: urlsIn(raw)[0] || '',
+      ...(files.length ? { files } : {}), ...(l.topic ? { stage: 'found' } : {}) };
+    if (files.length) navigator.storage?.persist?.().catch(() => {});
     const saved = await changeFinds(l.id, (finds) => [...finds, f]);
     if (saved && getKey()) fileFind(l.id, f.id);
     return f;
@@ -1526,6 +1683,20 @@ ${f.raw}
   // Handlers shared by a lesson's Research tab and the Research board.
   function wireFindCards(state, paint) {
     $$('[data-filter]').forEach((b) => { b.onclick = () => { state.tag = b.dataset.filter; paint(); }; });
+    $$('[data-stagefilter]').forEach((b) => { b.onclick = () => { state.stage = b.dataset.stagefilter; paint(); }; });
+    const setFind = (b, patch) => changeFinds(b.dataset.lesson, (finds) => finds.map((x) => (x.id === b.dataset.find ? { ...x, ...patch } : x)));
+    $$('[data-stage]').forEach((b) => { b.onclick = async () => { await setFind(b, { stage: b.dataset.stage }); paint(); }; });
+    $$('[data-verdict]').forEach((b) => { b.onclick = async () => {
+      const me = (await findIndex()).get(b.dataset.find)?.f;
+      await setFind(b, { verdict: me?.verdict === b.dataset.verdict ? '' : b.dataset.verdict }); // tap again to clear
+      paint();
+    }; });
+    // Saved as you go, without repainting, so typing isn't interrupted.
+    $$('.find-tried-note').forEach((t) => { t.onchange = () => setFind(t, { triedNote: t.value.trim() }); });
+    $$('[data-fzoom]').forEach((b) => { b.onclick = async () => {
+      const x = (await findIndex()).get(b.dataset.fzoom)?.f.files?.[b.dataset.i];
+      if (x) openLightbox(urlFor(x.blob), x.name || 'Attached picture');
+    }; });
     $$('.find-tag').forEach((b) => { b.onclick = () => { state.tag = b.dataset.tag; paint(); }; });
     $$('[data-fdel]').forEach((b) => { b.onclick = async () => {
       if (!confirm('Delete this find? This can\'t be undone.')) return;
@@ -1551,44 +1722,125 @@ ${f.raw}
     const box = $('#f-raw');
     const add = async () => {
       const text = box.value;
-      if (!text.trim()) return box.focus();
+      const files = state.files || [];
+      if (!text.trim() && !files.length) return box.focus();
       box.value = '';
       state.tag = '';
-      await addFind(l, text);
+      state.stage = '';
+      state.files = [];
+      try {
+        await addFind(l, text, files);
+      } catch (err) {
+        alert(`Couldn't save that: ${err.message || err}. Check there's space on this device.`);
+      }
       $('#f-raw')?.focus();
     };
+    $('#f-files').onchange = async (e) => {
+      try {
+        state.files = [...(state.files || []), ...await toFindFiles(e.target.files)];
+      } catch (err) {
+        alert(`${err.message || err}.`);
+      }
+      const draft = box.value;
+      await paint();
+      if ($('#f-raw')) { $('#f-raw').value = draft; $('#f-raw').focus(); }
+    };
+    if ($('#f-files-clear')) $('#f-files-clear').onclick = () => { state.files = []; paint(); };
     $('#f-add').onclick = add;
     box.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } };
     box.onpaste = () => { if (!box.value.trim()) setTimeout(add, 0); };
   }
 
-  const boardFilter = { tag: '', q: '' };
+  const boardFilter = { tag: '', q: '', stage: '' };
   async function viewFindsBoard() {
     const paint = async () => {
       const index = await findIndex();
       const all = [...index.values()].sort((a, b) => b.f.created - a.f.created);
       all.forEach(({ f, l }) => { if (f.status === 'filing' && !filing.has(f.id) && getKey()) fileFind(l.id, f.id); });
+      const topics = (await allLessons()).filter((l) => l.topic).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      const topicFinds = all.filter(({ l }) => l.topic).map((x) => x.f);
       const q = boardFilter.q.toLowerCase();
-      const shown = all.filter(({ f }) => (!boardFilter.tag || (f.tags || []).includes(boardFilter.tag))
+      const shown = all.filter(({ f, l }) => (!boardFilter.tag || (f.tags || []).includes(boardFilter.tag))
+        && (!boardFilter.stage || (l.topic && inStage(f, boardFilter.stage)))
         && (!q || findText(f).toLowerCase().includes(q)));
       const typing = document.activeElement?.id === 'fb-q';
+      const count = (l, v) => l.finds.filter((f) => inStage(f, v)).length;
       app.innerHTML = `
         <p class="small"><a href="#/course">← Course</a></p>
         <h1>Research board</h1>
-        <p class="muted">Everything you've pasted while researching, from every lesson. Tap a tag to see what goes together, or follow a card's connections.</p>
+        <p class="muted">Everything you've pasted while researching, from every lesson and topic. Tap a tag to see what goes together, or follow a card's connections.</p>
+        <h2>Your research topics</h2>
+        <p class="small muted">Your own research, outside the course (e.g. beading, embroidery). Save every technique you come across, then pick which ones to try.</p>
+        ${topics.length ? `<ul class="lesson-list">${topics.map((l) => `<li><a href="#/topic/${l.id}"><span class="lesson-title">🧵 ${esc(l.title || 'Untitled topic')}</span>
+          <span class="small muted">${esc([`${l.finds.length} find${l.finds.length === 1 ? '' : 's'}`,
+            count(l, 'try') && `${count(l, 'try')} to try`, count(l, 'keep') && `${count(l, 'keep')} kept`].filter(Boolean).join(' · '))}</span></a></li>`).join('')}</ul>` : ''}
+        <div class="row" style="margin:10px 0 24px"><input id="t-name" placeholder="New topic, e.g. Beading" aria-label="New topic name" style="max-width:260px">
+          <button type="button" class="primary" id="t-new">New topic</button></div>
         ${all.length ? `<div class="filters"><input id="fb-q" type="search" placeholder="Search finds…" value="${esc(boardFilter.q)}" aria-label="Search finds"></div>
+          ${topicFinds.length ? stageFilter(topicFinds, boardFilter) : ''}
           ${tagFilter(all.map((x) => x.f), boardFilter)}
           ${shown.length ? `<div class="finds">${shown.map(({ f, l }) => findCard(f, l, index, { showLesson: true })).join('')}</div>`
-            : '<div class="empty">Nothing matches. Try another search or tag.</div>'}`
-          : '<div class="empty"><p>No finds yet.</p><p>Open a lesson, go to Research, and paste in anything useful you come across.</p></div>'}`;
+            : '<div class="empty">Nothing matches. Try another search, tag or filter.</div>'}`
+          : '<div class="empty"><p>No finds yet.</p><p>Start a topic above, or open a lesson, go to Research, and paste in anything useful you come across.</p></div>'}`;
       if ($('#fb-q')) {
         $('#fb-q').oninput = (e) => { boardFilter.q = e.target.value; paint(); };
         if (typing) { const i = $('#fb-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
       }
+      const make = async () => {
+        const title = $('#t-name').value.trim();
+        if (!title) return $('#t-name').focus();
+        const t = { id: uid(), title, topic: true, techniques: [], entries: [], finds: [], created: Date.now(), updated: Date.now() };
+        await db.put('lessons', t);
+        location.hash = `#/topic/${t.id}`;
+      };
+      $('#t-new').onclick = make;
+      $('#t-name').onkeydown = (e) => { if (e.key === 'Enter') make(); };
       wireFindCards(boardFilter, paint);
     };
     findsChanged = () => paint();
     cleanups.push(() => { findsChanged = null; });
+    await paint();
+  }
+
+  // One research topic: paste and attach finds, then move them along Found → Want to try → Tried.
+  async function viewTopic(rawId) {
+    const [id, query] = rawId.split('?');
+    let pendingFocus = new URLSearchParams(query || '').get('find');
+    const raw = await db.get('lessons', id);
+    if (!raw || !raw.topic) return notFound('Topic');
+    const l = normLesson(raw);
+    const state = { tag: '', stage: '', files: [] };
+    const paint = async () => {
+      const draft = $('#f-raw')?.value; // keep a half-typed find across repaints
+      const typing = document.activeElement?.id === 'f-raw';
+      app.innerHTML = `
+        <p class="small"><a href="#/finds">← Research board</a></p>
+        <div class="row spread">
+          <h1>🧵 ${esc(l.title || 'Untitled topic')}</h1>
+          <div class="row"><button type="button" id="t-rename">Rename</button><button type="button" class="link" id="t-del">Delete topic</button></div>
+        </div>
+        <p class="muted">Save every technique you find, with links, pictures, videos, PDFs or books. Mark the ones you want to try, then keep or skip them once you have.</p>
+        ${await researchHtml(l, state)}`;
+      if (draft && $('#f-raw')) $('#f-raw').value = draft;
+      if (typing) $('#f-raw')?.focus();
+      wireResearch(l, state, paint);
+      $('#t-rename').onclick = async () => {
+        const title = prompt('Topic name', l.title)?.trim();
+        if (!title) return;
+        const saved = await updateLesson(l.id, (x) => { x.title = title; });
+        if (saved) l.title = saved.title;
+        paint();
+      };
+      $('#t-del').onclick = async () => {
+        if (!confirm(`Delete "${l.title}" and all ${l.finds.length} find(s) in it? This can't be undone.`)) return;
+        await tx('lessons', 'readwrite', (s) => s.delete(l.id));
+        location.hash = '#/finds';
+      };
+      if (pendingFocus) { const f = pendingFocus; pendingFocus = null; setTimeout(() => flashFind(f), 50); }
+    };
+    findsChanged = (lessonId, finds) => { if (lessonId === l.id) { l.finds = finds; paint(); } };
+    cleanups.push(() => { findsChanged = null; });
+    resumeFiling(l);
     await paint();
   }
 
@@ -1958,7 +2210,10 @@ Keep it conversational and reasonably short; use a few short headings or bullets
         entries: await Promise.all(l.entries.map(async ({ blob, photos, pdfs, ...e }) => ({ ...e,
           ...(blob ? { data: await blobToDataUrl(blob) } : {}),
           ...(photos ? { photos: await Promise.all(photos.map(blobToDataUrl)) } : {}),
-          ...(pdfs ? { pdfs: await Promise.all(pdfs.map(async (p) => ({ name: p.name, data: await blobToDataUrl(p.blob) }))) } : {}) }))) }))) };
+          ...(pdfs ? { pdfs: await Promise.all(pdfs.map(async (p) => ({ name: p.name, data: await blobToDataUrl(p.blob) }))) } : {}) }))),
+        // Files attached to research finds (pictures, videos, PDFs, EPUBs).
+        finds: await Promise.all(l.finds.map(async ({ files, ...f }) => (files ? { ...f,
+          files: await Promise.all(files.map(async ({ blob, ...x }) => ({ ...x, data: await blobToDataUrl(blob) }))) } : f))) }))) };
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: 'application/json' }));
     a.download = `fashion-study-backup-${backup.exported.slice(0, 10)}.json`;
@@ -1971,13 +2226,15 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     try {
       const backup = JSON.parse(await file.text());
       if (backup.app !== 'fashion-study' || !Array.isArray(backup.garments)) throw new Error('Not a Fashion Study backup file');
-      if (!confirm(`Import ${backup.garments.length} garment(s) and ${(backup.lessons || []).length} lesson(s)? Items already here with the same id will be replaced; nothing else is removed.`)) return;
+      if (!confirm(`Import ${backup.garments.length} garment(s) and ${(backup.lessons || []).length} lesson(s) and research topic(s)? Items already here with the same id will be replaced; nothing else is removed.`)) return;
       const photos = (backup.photos || []).map((p) => ({ id: p.id, garmentId: p.garmentId, blob: dataUrlToBlob(p.data) }));
       const lessons = (backup.lessons || []).map((l) => ({ ...l,
         entries: (l.entries || []).map(({ data, photos, pdfs, ...e }) => ({ ...e,
           ...(data ? { blob: dataUrlToBlob(data) } : {}),
           ...(photos ? { photos: photos.map(dataUrlToBlob) } : {}),
-          ...(pdfs ? { pdfs: pdfs.map((p) => ({ name: p.name, blob: dataUrlToBlob(p.data) })) } : {}) })) }));
+          ...(pdfs ? { pdfs: pdfs.map((p) => ({ name: p.name, blob: dataUrlToBlob(p.data) })) } : {}) })),
+        finds: (l.finds || []).map(({ files, ...f }) => (files ? { ...f,
+          files: files.map(({ data, ...x }) => ({ ...x, blob: dataUrlToBlob(data) })) } : f)) }));
       await tx(['garments', 'photos', 'cardUser', 'lessons'], 'readwrite', (gs, ps, cs, ls) => {
         backup.garments.forEach((g) => gs.put(g));
         photos.forEach((p) => ps.put(p));

@@ -493,3 +493,16 @@ button.chip { cursor: pointer; background: transparent; }
 .find.flash { animation: find-flash 1.6s ease-out; }
 @keyframes find-flash { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: reduce) { .find.flash { animation: none; outline: 2px solid var(--accent); } }
+/* Files on a find, and a research topic's Found → Want to try → Tried tracker */
+.find-pics { display: flex; flex-wrap: wrap; gap: 6px; }
+.find-pics img { height: 96px; width: auto; display: block; }
+.find video { width: 100%; max-height: 260px; background: #000; }
+.find .upload-links { margin: 0; padding-left: 0; list-style: none; }
+.find .upload-links a { overflow-wrap: anywhere; }
+.find-progress { display: flex; flex-direction: column; gap: 6px; padding-top: 7px; border-top: 1px solid var(--line); }
+.find-progress .chip { font-size: 0.78rem; }
+.find-tried-note { min-height: 0; font-size: 0.9rem; }
+.find-keep { border-top-color: var(--made); }
+.find-skip { opacity: 0.6; }
+.find-skip:hover, .find-skip:focus-within { opacity: 1; }
+.find-stages { margin-bottom: 0; }
