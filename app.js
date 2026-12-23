@@ -24,7 +24,7 @@
   /* ---------- Storage ---------- */
 
   const dbReady = new Promise((resolve, reject) => {
-    const req = indexedDB.open('fashion-study', 5);
+    const req = indexedDB.open('fashion-study', 6);
     req.onupgradeneeded = (e) => {
       const d = req.result;
       if (e.oldVersion < 1) {
@@ -40,9 +40,19 @@
       if (e.oldVersion < 4) d.createObjectStore('inspo', { keyPath: 'id' });
       // Course lesson notes (BAFD), with their photos and files inline.
       if (e.oldVersion < 5) d.createObjectStore('lessons', { keyPath: 'id' });
+      // Your EPUB books, read into pages (shelf) and their pictures (shelfPics). Kept out of backups.
+      if (e.oldVersion < 6) {
+        d.createObjectStore('shelf', { keyPath: 'id' });
+        d.createObjectStore('shelfPics', { keyPath: 'id' });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      // Let a newer version of the app, opened in another tab, upgrade the storage.
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
+    req.onblocked = () => alert('Fashion Study is open in another tab with an older version. Close that tab (or reload it) so this one can finish updating.');
   });
 
   // Run fn against one or more stores in a single transaction.
@@ -115,6 +125,7 @@
     [/^\/ideas$/, viewIdeas, 'ideas'],
     [/^\/inspo$/, viewInspo, 'inspo'],
     [/^\/settings$/, viewSettings, 'settings'],
+    [/^\/read\/([^/?]+)\/(\d+)(?:\?(.*))?$/, viewRead, 'course'],
     [/^\/idea\/new$/, viewIdeaNew, 'ideas'],
     [/^\/idea\/([^/]+)$/, viewIdea, 'ideas'],
   ];
@@ -1297,8 +1308,9 @@ Write my textbook page for this lesson.` });
           <button type="button" data-view="book"${tab === 'book' ? ' class="primary"' : ''}>Textbook page</button>
           <button type="button" data-view="uploads"${tab === 'uploads' ? ' class="primary"' : ''}>What I uploaded (${l.entries.length})</button>
           <button type="button" data-view="research"${tab === 'research' ? ' class="primary"' : ''}>Research (${l.finds.length})</button>
+          <button type="button" data-view="books"${tab === 'books' ? ' class="primary"' : ''}>📚 From my books</button>
         </div>
-        ${tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
+        ${tab === 'books' ? `<div style="margin-top:14px">${await booksPanelHtml(l)}</div>` : tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
           <div class="row" style="margin:14px 0">
             ${canWrite ? `<button type="button" class="primary" id="write">${l.textbook ? 'Update from my uploads' : 'Write my textbook page'}</button>` : ''}
             ${writing !== null ? '<span class="muted small">Writing… this takes a minute or two.</span>' : ''}
@@ -1493,13 +1505,13 @@ Write my textbook page for this lesson.` });
       files.set(name, { method, at: local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true), size });
       p += 46 + skip;
     }
-    return async (name) => {
+    // read(name) gives the file's text; read(name, true) gives it as a Blob (for pictures).
+    return async (name, asBlob = false) => {
       const e = files.get(name);
       if (!e) return null;
       const raw = buf.subarray(e.at, e.at + e.size);
-      if (e.method === 0) return new TextDecoder().decode(raw);
-      const out = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-      return new Response(out).text();
+      const res = e.method === 0 ? new Response(raw) : new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')));
+      return asBlob ? res.blob() : res.text();
     };
   }
   async function epubText(blob, max = 60000) {
@@ -1930,6 +1942,7 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
     if (!raw || !raw.topic) return notFound('Topic');
     const l = normLesson(raw);
     const state = { tag: '', stage: '', files: [] };
+    let booksOpen = true;
     const paint = async () => {
       const draft = $('#f-raw')?.value; // keep a half-typed find across repaints
       const typing = document.activeElement?.id === 'f-raw';
@@ -1940,7 +1953,9 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
           <div class="row"><button type="button" id="t-rename">Rename</button><button type="button" class="link" id="t-del">Delete topic</button></div>
         </div>
         <p class="muted">Save every technique you find, with links, pictures, videos, PDFs or books. Mark the ones you want to try, then keep or skip them once you have.</p>
+        <details class="books-box"${booksOpen ? ' open' : ''}><summary>📚 From your books</summary>${await booksPanelHtml(l)}</details>
         ${await researchHtml(l, state)}`;
+      $('.books-box').ontoggle = (e) => { booksOpen = e.target.open; };
       if (draft && $('#f-raw')) $('#f-raw').value = draft;
       if (typing) $('#f-raw')?.focus();
       wireResearch(l, state, paint);
@@ -1962,6 +1977,467 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
     cleanups.push(() => { findsChanged = null; });
     resumeFiling(l);
     await paint();
+  }
+
+  /* ---------- Your books (EPUBs) ----------
+   * Add your fashion EPUBs once in Settings. They're read here in the browser and kept only in
+   * this browser (stores 'shelf' and 'shelfPics'), never uploaded. Each book is cut into pages: the
+   * printed pages where the book marks them, otherwise short sections. Pictures are shrunk to save
+   * space. Lessons and research topics then show the pages that match what you're studying.
+   *   shelf:     { id, title, author, file, added, cover: picId, pages: [{ n, s, h, t }] }
+   *              n = printed page ('' if none), s = section from the book's contents,
+   *              h = simple HTML (pictures as <img data-pic="id">), t = plain text for matching
+   *   shelfPics: { id, blob }
+   */
+  const PIC_MAX = 1100; // longest side of a stored book picture
+  const BLOCKS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'figcaption', 'dt', 'dd', 'pre', 'td', 'th', 'caption']);
+  const SKIP_TAGS = new Set(['script', 'style', 'head', 'nav', 'title', 'svg:title']);
+  const clean = (t) => t.replace(/\s+/g, ' ').trim();
+  // A printed-page marker (<span epub:type="pagebreak" title="12">, id="page_12"): its page, else null.
+  const pageMark = (el) => {
+    const type = `${el.getAttribute('epub:type') || ''} ${el.getAttribute('role') || ''}`;
+    const m = (el.id || '').match(/^(?:page|pg)[_-]?(\d+|[ivxlc]+)$/i);
+    if (/pagebreak/.test(type)) {
+      const t = el.textContent.trim();
+      return el.getAttribute('title') || el.getAttribute('aria-label') || m?.[1] || (t.length < 8 ? t : '') || null;
+    }
+    return m ? m[1] : null;
+  };
+  const pathIn = (href, from) => {
+    try { return decodeURIComponent(new URL(href.split('#')[0], `https://x/${from}`).pathname.slice(1)); } catch { return ''; }
+  };
+
+  async function addBook(blob, fileName, say = () => {}) {
+    const read = await unzip(blob);
+    const parse = (text, type) => {
+      let d = new DOMParser().parseFromString(text, type);
+      if (type !== 'text/html' && d.getElementsByTagName('parsererror').length) d = new DOMParser().parseFromString(text, 'text/html');
+      return d;
+    };
+    const opfPath = parse(await read('META-INF/container.xml') || '', 'application/xml').querySelector('rootfile')?.getAttribute('full-path');
+    if (!opfPath) throw new Error(`"${fileName}" doesn't look like an EPUB book`);
+    const opf = parse(await read(opfPath) || '', 'application/xml');
+    const tagged = (tag) => [...opf.getElementsByTagNameNS('*', tag)];
+    const meta = (tag) => tagged(tag)[0]?.textContent.trim() || '';
+    const title = meta('title') || fileName.replace(/\.epub$/i, '');
+    const id = `book-${slug(title).replace(/[^a-z0-9-]/g, '').slice(0, 60)}`;
+    const items = Object.fromEntries(tagged('item').map((i) => [i.getAttribute('id'), { href: pathIn(i.getAttribute('href'), opfPath), props: i.getAttribute('properties') || '', type: i.getAttribute('media-type') || '' }]));
+
+    // The book's contents: which file (and spot in it) each section title starts at.
+    const toc = new Map(); // "file#id" or "file" -> title
+    const navItem = Object.values(items).find((i) => /\bnav\b/.test(i.props));
+    const ncxItem = Object.values(items).find((i) => /ncx/.test(i.type));
+    if (navItem) {
+      const nav = parse(await read(navItem.href) || '', 'application/xhtml+xml');
+      const tocNav = [...nav.getElementsByTagName('nav')].find((n) => /toc/.test(n.getAttribute('epub:type') || n.id || '')) || nav;
+      for (const a of tocNav.getElementsByTagName('a')) {
+        const href = a.getAttribute('href');
+        if (href) toc.set(pathIn(href, navItem.href) + (href.includes('#') ? `#${href.split('#')[1]}` : ''), clean(a.textContent));
+      }
+    } else if (ncxItem) {
+      const ncx = parse(await read(ncxItem.href) || '', 'application/xml');
+      for (const np of ncx.getElementsByTagNameNS('*', 'navPoint')) {
+        const src = np.getElementsByTagNameNS('*', 'content')[0]?.getAttribute('src');
+        const label = np.getElementsByTagNameNS('*', 'text')[0]?.textContent;
+        if (src && label) toc.set(pathIn(src, ncxItem.href) + (src.includes('#') ? `#${src.split('#')[1]}` : ''), clean(label));
+      }
+    }
+
+    // Walk every file in reading order, turning it into a flat list of text blocks and pictures,
+    // each tagged with the printed page and section it's in.
+    const spine = tagged('itemref').map((r) => items[r.getAttribute('idref')]?.href).filter(Boolean);
+    const out = [];
+    const ctx = { page: '', section: '', file: '' };
+    const push = (x) => out.push({ ...x, n: ctx.page, s: ctx.section });
+    const picPath = (el) => {
+      const src = el.getAttribute('src') || el.getAttribute('xlink:href') || el.getAttribute('href');
+      return src && !src.startsWith('data:') ? pathIn(src, ctx.file) : '';
+    };
+    const inline = (node) => {
+      let h = '';
+      for (const n of node.childNodes) {
+        if (n.nodeType === 3) h += esc(n.textContent);
+        else if (n.nodeType === 1) {
+          const tag = n.localName.toLowerCase();
+          if (tag === 'br') h += '<br>';
+          else if (tag === 'img' || tag === 'image' || SKIP_TAGS.has(tag)) continue;
+          else if (['em', 'i', 'strong', 'b'].includes(tag)) { const t = tag === 'b' ? 'strong' : tag === 'i' ? 'em' : tag; h += `<${t}>${inline(n)}</${t}>`; }
+          else h += inline(n);
+        }
+      }
+      return h;
+    };
+    const marks = (el) => { // section and page markers inside an element, in order
+      const tocHere = (x) => x.id && toc.get(`${ctx.file}#${x.id}`);
+      const found = [];
+      for (const x of [el, ...el.getElementsByTagName('*')]) {
+        const s = tocHere(x);
+        if (s) found.push(['s', s]);
+        const pg = pageMark(x);
+        if (pg) found.push(['n', pg]);
+      }
+      return found;
+    };
+    const walk = (node) => {
+      for (const n of node.childNodes) {
+        if (n.nodeType === 3) { if (clean(n.textContent).length > 1) push({ tag: 'p', h: esc(clean(n.textContent)), t: clean(n.textContent) }); continue; }
+        if (n.nodeType !== 1) continue;
+        const tag = n.localName.toLowerCase();
+        if (SKIP_TAGS.has(tag)) continue;
+        if (tag === 'img' || tag === 'image') { const p = picPath(n); if (p) push({ pic: p }); continue; }
+        if (BLOCKS.has(tag) && !n.querySelector('p, li, div, table')) {
+          // Markers at the start of a block move the block with them; later ones count from the next block.
+          const t = clean(n.textContent);
+          const m = marks(n);
+          const before = t.length < 30 ? m : m.filter((x) => x[0] === 's');
+          before.forEach(([k, v]) => { if (k === 's') ctx.section = v; else ctx.page = v; });
+          if (t) push({ tag, h: inline(n), t });
+          for (const img of n.querySelectorAll('img, image')) { const p = picPath(img); if (p) push({ pic: p }); }
+          m.forEach(([k, v]) => { if (k === 'n') ctx.page = v; });
+          continue;
+        }
+        const s = n.id && toc.get(`${ctx.file}#${n.id}`);
+        if (s) ctx.section = s;
+        const pg = pageMark(n);
+        if (pg) ctx.page = pg;
+        walk(n);
+      }
+    };
+    for (const [i, file] of spine.entries()) {
+      say(`Reading ${title}: part ${i + 1} of ${spine.length}…`);
+      const text = await read(file);
+      if (!text) continue;
+      ctx.file = file;
+      if (toc.has(file)) ctx.section = toc.get(file);
+      const doc = parse(text, 'application/xhtml+xml');
+      if (doc.body) walk(doc.body);
+      else if (doc.documentElement) walk(doc.documentElement);
+    }
+
+    // Group the blocks into pages: by printed page where the book has them, else into short sections.
+    const paged = out.some((x) => x.n);
+    const pages = [];
+    let cur = null;
+    for (const x of out) {
+      const heading = /^h[1-4]$/.test(x.tag || '');
+      const start = !cur || (paged ? x.n !== cur.n : (heading || x.s !== cur.s) && cur.len > 300 || cur.len > 2500);
+      if (start) { cur = { n: paged ? x.n : '', s: x.s, parts: [], len: 0 }; pages.push(cur); }
+      cur.parts.push(x);
+      cur.len += x.t?.length || 0;
+      if (heading && !cur.s) cur.s = x.t;
+    }
+
+    // Shrink and store each picture once; tiny ones (icons, dividers) are left out.
+    const picIds = new Map();
+    const wanted = [...new Set(out.filter((x) => x.pic).map((x) => x.pic))];
+    for (const [i, path] of wanted.entries()) {
+      if (i % 10 === 0) say(`Saving the pictures in ${title}: ${i + 1} of ${wanted.length}…`);
+      const stored = await storeBookPic(read, path, `${id}:${i}`, PIC_MAX, 150);
+      if (stored) picIds.set(path, stored);
+    }
+    const coverItem = Object.values(items).find((x) => /cover-image/.test(x.props))
+      || items[tagged('meta').find((m) => m.getAttribute('name') === 'cover')?.getAttribute('content')];
+    const cover = coverItem ? await storeBookPic(read, coverItem.href, `${id}:cover`, 600, 0) : null;
+
+    const book = {
+      id, title, author: tagged('creator').flatMap((c) => c.textContent.split(';')).map(clean).filter(Boolean).join(', '), file: fileName, added: Date.now(), cover,
+      pages: pages.map((p) => ({
+        n: p.n, s: p.s,
+        h: p.parts.map((x) => {
+          if (x.pic) return picIds.has(x.pic) ? `<img data-pic="${picIds.get(x.pic)}" alt="">` : '';
+          if (/^h[1-6]$/.test(x.tag)) return `<h3>${x.h}</h3>`;
+          if (x.tag === 'figcaption' || x.tag === 'caption') return `<p class="cap">${x.h}</p>`;
+          if (x.tag === 'li') return `<p class="li">${x.h}</p>`;
+          return `<p>${x.h}</p>`;
+        }).join(''),
+        t: p.parts.map((x) => x.t || '').join(' ').trim(),
+      })).filter((p) => p.t || p.h.includes('data-pic')),
+    };
+    await db.put('shelf', book);
+    shelfCache = null;
+    return book;
+  }
+
+  async function storeBookPic(read, path, id, max, minSide) {
+    const blob = await read(path, true);
+    if (!blob || !blob.size) return null;
+    const type = /\.png$/i.test(path) ? 'image/png' : /\.gif$/i.test(path) ? 'image/gif' : /\.webp$/i.test(path) ? 'image/webp' : /\.svg$/i.test(path) ? 'image/svg+xml' : 'image/jpeg';
+    let out;
+    if (type === 'image/svg+xml') out = blob.size < 300000 ? new Blob([blob], { type }) : null;
+    else {
+      try {
+        const bmp = await createImageBitmap(new Blob([blob], { type }));
+        if (Math.max(bmp.width, bmp.height) < minSide) { bmp.close(); return null; }
+        const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * scale);
+        c.height = Math.round(bmp.height * scale);
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff'; // transparent PNGs onto white, like a printed page
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(bmp, 0, 0, c.width, c.height);
+        bmp.close();
+        out = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82));
+      } catch { return null; }
+    }
+    if (!out) return null;
+    await db.put('shelfPics', { id, blob: out });
+    return id;
+  }
+
+  async function removeBook(id) {
+    const book = await db.get('shelf', id);
+    await tx(['shelf', 'shelfPics'], 'readwrite', (s, pics) => {
+      s.delete(id);
+      pics.delete(IDBKeyRange.bound(`${id}:`, `${id}:￿`));
+    });
+    shelfCache = null;
+    return book;
+  }
+
+  async function picUrl(id) {
+    const rec = id && await db.get('shelfPics', id);
+    return rec ? urlFor(rec.blob) : '';
+  }
+
+  /* Matching: a small search engine (BM25) over every page of every book, built once per visit.
+   * The question comes from the lesson or topic: its title, your notes, find titles and tags, and the
+   * bold key terms on its textbook page. Phrases ("tambour beading") count extra when found whole. */
+  const BOOK_STOP = new Set(('the and for with are was were this that from your you their they its can not but have has these those other such each than when where how what used use using one two may will made make also into more most some many much very just like only over any all our out about which who his her she him them then there here been being would could should does did get got way new see look looks lesson lessons week class notes note assignment project brief tutor page pages chapter part '
+    + 'thing things want try tried keep good make making question ask mistake common practise practice next tip key point term').split(' '));
+  const stem = (w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
+  const bookWords = (s) => (String(s || '').toLowerCase().match(/[a-z][a-z'-]{2,}/g) || []).map((w) => stem(w.replace(/'s$|'/g, ''))).filter((w) => w.length > 2 && !BOOK_STOP.has(w));
+  const BACK_MATTER = /^(index|contents|table of contents|acknowledg|bibliograph|notes|endnotes|further reading|picture credits|image credits|credits|copyright|about the author|also by|resources|suppliers|glossary of)/i;
+  let shelfCache = null;
+  async function shelfIndex() {
+    if (shelfCache) return shelfCache;
+    const books = (await db.all('shelf')).sort((a, b) => a.title.localeCompare(b.title));
+    const docs = [];
+    const df = new Map();
+    for (const b of books) {
+      b.pages.forEach((p, i) => {
+        const digits = (p.t.match(/\d/g) || []).length;
+        if (p.t.length < 120 || digits / p.t.length > 0.06 || BACK_MATTER.test(p.s || '')) return;
+        const tf = new Map();
+        const words = bookWords(p.t);
+        words.forEach((w) => tf.set(w, (tf.get(w) || 0) + 1));
+        tf.forEach((_, w) => df.set(w, (df.get(w) || 0) + 1));
+        docs.push({ b, i, tf, len: words.length, low: p.t.toLowerCase() });
+      });
+    }
+    const avg = docs.reduce((n, d) => n + d.len, 0) / (docs.length || 1);
+    shelfCache = { books, docs, df, avg };
+    return shelfCache;
+  }
+
+  // What to look for, from a lesson or topic: weighted words and whole phrases.
+  function bookQuery(l) {
+    const weights = new Map();
+    const phrases = new Set();
+    const add = (text, w) => bookWords(text).forEach((x) => weights.set(x, Math.max(weights.get(x) || 0, w)));
+    const phrase = (text) => String(text || '').toLowerCase().split(/[:/,;()\n–—]| - /).map(clean)
+      .forEach((p) => { const n = p.split(' ').length; if (n >= 2 && n <= 5 && bookWords(p).length >= 2) phrases.add(p); });
+    add(l.title, 3); phrase(l.title);
+    for (const e of l.entries || []) {
+      add([e.text, e.title, e.caption, ...(e.pdfs || []).map((p) => p.name.replace(/\.pdf$/i, ''))].join(' '), 3);
+      (e.text || '').split('\n').forEach(phrase);
+    }
+    for (const f of l.finds || []) {
+      add([f.title, ...(f.tags || [])].join(' '), 2.5);
+      add(f.raw, 1.5);
+      phrase(f.title);
+      (f.tags || []).forEach(phrase);
+    }
+    for (const t of l.techniques || []) if (TECH[t]) { add(TECH[t].name, 2); phrase(TECH[t].name); }
+    for (const m of (l.textbook?.text || '').matchAll(/\*\*([^*]{3,60})\*\*/g)) { add(m[1], 1.5); phrase(m[1]); }
+    return { weights, phrases: [...phrases] };
+  }
+
+  async function bookMatches(l, limit = 9) {
+    const { docs, df, avg } = await shelfIndex();
+    const q = bookQuery(l);
+    if (!docs.length || !q.weights.size) return { hits: [], q };
+    const N = docs.length;
+    const idf = (w) => Math.log(1 + (N - (df.get(w) || 0) + 0.5) / ((df.get(w) || 0) + 0.5));
+    const scored = [];
+    for (const d of docs) {
+      let s = 0;
+      const found = [];
+      q.weights.forEach((w, word) => {
+        const f = d.tf.get(word);
+        if (!f) return;
+        s += w * idf(word) * (f * 2.2) / (f + 1.2 * (0.25 + 0.75 * d.len / avg));
+        found.push(word);
+      });
+      if (!found.length) continue;
+      const phrasesHere = q.phrases.filter((p) => d.low.includes(p));
+      s += phrasesHere.length * 8;
+      if (found.length < 2 && !phrasesHere.length) s *= 0.5; // one stray word isn't much of a match
+      // The rarer words are the telling ones: only those get marked on the page.
+      scored.push({ d, s, found, phrasesHere, rare: found.filter((w) => idf(w) > 2.5) });
+    }
+    scored.sort((a, b) => b.s - a.s);
+    const top = scored[0]?.s || 0;
+    const perBook = new Map();
+    const hits = [];
+    for (const x of scored) {
+      if (x.s < Math.max(6, top * 0.35) || hits.length >= limit) break;
+      const n = perBook.get(x.d.b.id) || 0;
+      if (n >= 4) continue; // room for other books
+      perBook.set(x.d.b.id, n + 1);
+      hits.push(x);
+    }
+    return { hits, q };
+  }
+
+  // A short bit of the page around the best match, with the matched words marked.
+  function bookSnippet(text, x) {
+    const low = text.toLowerCase();
+    const key = x.phrasesHere[0] || [...x.found].sort((a, b) => b.length - a.length)[0];
+    const at = Math.max(0, low.indexOf(key));
+    const start = Math.max(0, text.lastIndexOf(' ', Math.max(0, at - 90)));
+    const end = text.indexOf(' ', Math.min(text.length, at + 170));
+    return markWords(`${start > 0 ? '…' : ''}${text.slice(start, end < 0 ? undefined : end).trim()}${end > 0 ? '…' : ''}`, [...x.phrasesHere, ...x.rare]);
+  }
+  const markWords = (text, words) => {
+    let h = esc(text);
+    const list = [...new Set(words)].filter(Boolean).sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (list.length) h = h.replace(new RegExp(`\\b(${list.join('|')})(?:e?s)?\\b`, 'gi'), '<mark>$&</mark>');
+    return h;
+  };
+  const pageLabel = (book, p) => (p.n ? `p. ${p.n}` : `section ${book.pages.indexOf(p) + 1}`);
+  const shortTitle = (t) => t.replace(/^The /, '').replace(/:.*$/, '').replace(/ The How and Why.*$/, '');
+
+  // The "From your books" panel for a lesson or topic.
+  async function booksPanelHtml(l) {
+    const { books } = await shelfIndex();
+    if (!books.length) return `<div class="empty"><p>No books added yet.</p><p>Add your fashion EPUBs in <a href="#/settings">Settings</a> and the pages that match this ${l.topic ? 'topic' : 'lesson'} will show here, with their pictures.</p></div>`;
+    const { hits, q } = await bookMatches(l);
+    if (!hits.length) return `<div class="empty"><p>Nothing in your ${books.length} book${books.length > 1 ? 's' : ''} matches this yet.</p><p>Add notes or research finds (a technique, a fabric, a name) and matching pages will appear.</p></div>`;
+    const words = encodeURIComponent([...new Set(hits.flatMap((x) => [...x.phrasesHere, ...x.rare]))].slice(0, 30).join('|'));
+    const cards = await Promise.all(hits.map(async (x) => {
+      const p = x.d.b.pages[x.d.i];
+      // The page's biggest picture, else one from the next pages in the same section, else the book's cover.
+      const picsOn = (pg) => [...pg.h.matchAll(/data-pic="([^"]+)"/g)].map((m) => m[1]).slice(0, 6);
+      let ids = picsOn(p);
+      for (let j = x.d.i + 1; !ids.length && j < Math.min(x.d.b.pages.length, x.d.i + 3); j++) {
+        if (x.d.b.pages[j].s === p.s) ids = picsOn(x.d.b.pages[j]);
+      }
+      const recs = (await Promise.all(ids.map((id) => db.get('shelfPics', id)))).filter(Boolean);
+      const best = recs.sort((m, n) => n.blob.size - m.blob.size)[0];
+      const pic = !!best;
+      const src = best ? urlFor(best.blob) : await picUrl(x.d.b.cover);
+      return `<a class="book-hit" href="#/read/${x.d.b.id}/${x.d.i}?q=${words}">
+        <span class="book-hit-pic${pic ? '' : ' is-cover'}">${src ? `<img src="${src}" alt="">` : ''}</span>
+        <span class="book-hit-text">
+          <span class="small muted">${esc(shortTitle(x.d.b.title))} · ${esc(pageLabel(x.d.b, p))}</span>
+          ${p.s ? `<strong>${esc(p.s)}</strong>` : ''}
+          <span class="small">${bookSnippet(p.t, x)}</span>
+        </span></a>`;
+    }));
+    return `<p class="small muted">Pages in your books that match this ${l.topic ? 'topic' : 'lesson'}, best first. Tap one to read it.</p>
+      <div class="book-hits">${cards.join('')}</div>
+      <p class="small muted">Matched on: ${esc([...q.weights.keys()].slice(0, 12).join(', '))}${q.weights.size > 12 ? '…' : ''}</p>`;
+  }
+
+  // One page of a book, with its pictures. ← → (or the buttons) turn pages.
+  async function viewRead(bookId, index, query) {
+    const book = await db.get('shelf', bookId);
+    if (!book) return notFound('Book');
+    const i = Math.max(0, Math.min(book.pages.length - 1, Number(index)));
+    const qs = new URLSearchParams(query || '');
+    const words = (qs.get('q') || '').split('|').filter(Boolean);
+    const p = book.pages[i];
+    const keep = query ? `?${query}` : '';
+    let h = p.h;
+    // Mark matched words in the text (not inside tags), then swap picture ids for real pictures.
+    if (words.length) h = h.split(/(<[^>]+>)/).map((part) => (part.startsWith('<') ? part : markWords(new DOMParser().parseFromString(part, 'text/html').body.textContent, words))).join('');
+    const ids = [...h.matchAll(/data-pic="([^"]+)"/g)].map((m) => m[1]);
+    const urls = Object.fromEntries(await Promise.all(ids.map(async (id) => [id, await picUrl(id)])));
+    h = h.replace(/<img data-pic="([^"]+)" alt="">/g, (_, id) => (urls[id] ? `<button type="button" class="book-pic"><img src="${urls[id]}" alt="Picture from ${esc(book.title)}"></button>` : ''));
+    app.innerHTML = `
+      <p class="small"><a href="#" id="read-back">← Back</a></p>
+      <p class="small muted">${esc(book.title)}${book.author ? ` · ${esc(book.author)}` : ''}</p>
+      <h1>${esc(p.s || book.title)}</h1>
+      <p class="muted">${esc(pageLabel(book, p))}${p.n ? ' in the printed book' : ''}</p>
+      <div class="row spread book-turn">
+        ${i > 0 ? `<a class="btn" href="#/read/${book.id}/${i - 1}${keep}">← Page before</a>` : '<span></span>'}
+        ${i < book.pages.length - 1 ? `<a class="btn" href="#/read/${book.id}/${i + 1}${keep}">Next page →</a>` : ''}
+      </div>
+      <article class="book-page">${h}</article>
+      <div class="row spread book-turn">
+        ${i > 0 ? `<a class="btn" href="#/read/${book.id}/${i - 1}${keep}">← Page before</a>` : '<span></span>'}
+        ${i < book.pages.length - 1 ? `<a class="btn" href="#/read/${book.id}/${i + 1}${keep}">Next page →</a>` : ''}
+      </div>
+      <p class="small muted">From your own copy of the book, kept in this browser only.</p>`;
+    // Turning pages replaces this page in the history, so Back still goes straight back to the lesson.
+    $$('.book-turn a').forEach((a) => { a.onclick = (e) => { e.preventDefault(); location.replace(a.getAttribute('href')); }; });
+    $('#read-back').onclick = (e) => { e.preventDefault(); history.length > 1 ? history.back() : (location.hash = '#/course'); };
+    $$('.book-pic img').forEach((img) => { img.parentElement.onclick = () => openLightbox(img.src, img.alt); });
+    const onKey = (e) => {
+      if (e.target.closest?.('input, textarea')) return;
+      if (e.key === 'ArrowLeft' && i > 0) location.replace(`#/read/${book.id}/${i - 1}${keep}`);
+      if (e.key === 'ArrowRight' && i < book.pages.length - 1) location.replace(`#/read/${book.id}/${i + 1}${keep}`);
+    };
+    document.addEventListener('keydown', onKey);
+    cleanups.push(() => document.removeEventListener('keydown', onKey));
+  }
+
+  // Settings: the books you've added, and adding more.
+  async function shelfSettingsHtml() {
+    const books = (await db.all('shelf')).sort((a, b) => a.title.localeCompare(b.title));
+    const local = await localShelf();
+    const missing = local.filter((f) => !books.some((b) => b.file === f));
+    const rows = await Promise.all(books.map(async (b) => `<li class="shelf-book">
+        <span class="shelf-cover">${b.cover ? `<img src="${await picUrl(b.cover)}" alt="">` : ''}</span>
+        <span><strong>${esc(b.title)}</strong><br><span class="small muted">${esc(b.author)}${b.author ? ' · ' : ''}${b.pages.length} pages</span></span>
+        <button type="button" class="link small" data-unshelve="${b.id}">Remove</button></li>`));
+    return `
+      <h2>Your books</h2>
+      <p class="small muted">Add your fashion EPUBs and every lesson and research topic shows the pages that match it, with their pictures. The books are read and kept in this browser only, never uploaded. Each device needs them added once. Big books take a minute or two.</p>
+      ${rows.length ? `<ul class="shelf">${rows.join('')}</ul>` : '<p class="muted small">No books yet.</p>'}
+      <div class="row">
+        <label class="btn">Add EPUB books…<input type="file" accept=".epub,application/epub+zip" multiple id="shelf-files" hidden></label>
+        ${missing.length ? `<button type="button" class="primary" id="shelf-local">Add the ${missing.length} book${missing.length > 1 ? 's' : ''} from the books folder</button>` : ''}
+      </div>
+      <p class="small" id="shelf-note" role="status"></p>`;
+  }
+  // On your Mac, books/shelf.json lists the EPUBs in the books folder (not on the website).
+  async function localShelf() {
+    try { const r = await fetch('books/shelf.json', { cache: 'no-store' }); return r.ok ? await r.json() : []; } catch { return []; }
+  }
+  function wireShelfSettings() {
+    const note = (t) => { const n = $('#shelf-note'); if (n) n.textContent = t; };
+    const addAll = async (list) => {
+      navigator.storage?.persist?.().catch(() => {});
+      let done = 0;
+      for (const { name, get } of list) {
+        try {
+          const blob = await get();
+          await addBook(blob, name, note);
+          done++;
+        } catch (err) {
+          alert(`Couldn't add "${name}": ${err.message || err}`);
+        }
+      }
+      await render();
+      note(done ? `Added ${done} book${done > 1 ? 's' : ''}.` : '');
+    };
+    $('#shelf-files').onchange = (e) => {
+      const files = [...e.target.files];
+      e.target.value = '';
+      addAll(files.map((f) => ({ name: f.name, get: async () => f })));
+    };
+    if ($('#shelf-local')) $('#shelf-local').onclick = async () => {
+      const books = await db.all('shelf');
+      const files = (await localShelf()).filter((f) => !books.some((b) => b.file === f));
+      addAll(files.map((f) => ({ name: f, get: async () => { const r = await fetch(`books/${encodeURIComponent(f)}`); if (!r.ok) throw new Error('not found in the books folder'); return r.blob(); } })));
+    };
+    $$('[data-unshelve]').forEach((b) => { b.onclick = async () => {
+      if (!confirm('Remove this book from the app? (Your own EPUB file stays where it is.)')) return;
+      await removeBook(b.dataset.unshelve);
+      render();
+    }; });
   }
 
   /* ---------- Ideas (casual: reference photos in, OpenAI's thoughts out) ---------- */
@@ -2104,7 +2580,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
   const keyHint = () => (getKey() ? '' :
     `<p class="small muted">To get replies, add your OpenAI API key in <a href="#/settings">Settings</a>.</p>`);
 
-  function viewSettings() {
+  async function viewSettings() {
     app.innerHTML = `
       <h1>Settings</h1>
       <h2>AI assistant</h2>
@@ -2123,6 +2599,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
         <button type="button" class="primary" id="ai-save">Save</button>
         <span class="saved-note" id="ai-note" role="status"></span>
       </div>
+      ${await shelfSettingsHtml()}
       <h2>Backup</h2>
       <p class="muted small">Everything lives only in this browser, on this device. Export a backup now and then. It covers your garments, course lessons and card notes (not Ideas, Inspo or the textbook). It's also how you move them to another device.</p>
       <div class="row">
@@ -2130,6 +2607,7 @@ Keep it conversational and reasonably short; use a few short headings or bullets
         <button id="import">Import backup</button>
         <input id="import-file" type="file" accept="application/json,.json" hidden>
       </div>`;
+    wireShelfSettings();
     $('#export').onclick = exportBackup;
     $('#import').onclick = () => $('#import-file').click();
     $('#import-file').onchange = (e) => importBackup(e.target.files[0]);

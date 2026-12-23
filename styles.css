@@ -515,3 +515,28 @@ body.drop-ready::after, body.drop-busy::after {
   font-family: var(--sans); font-size: 0.85rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--accent);
 }
 body.drop-busy::after { content: "Getting picture…"; }
+
+/* Your books: matching pages as picture cards, the page reader, and the shelf in Settings. */
+.book-hits { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 10px 0; }
+.book-hit { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); color: var(--ink); text-decoration: none; overflow: hidden; }
+.book-hit:hover { border-color: var(--accent); }
+.book-hit-pic { display: block; aspect-ratio: 4 / 3; background: var(--wash); overflow: hidden; }
+.book-hit-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.book-hit-pic.is-cover img { object-fit: contain; padding: 10px; box-sizing: border-box; }
+.book-hit-text { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px 12px; }
+.book-hit-text strong { font-family: var(--sans); font-size: 0.9rem; }
+mark { background: color-mix(in srgb, var(--progress) 30%, transparent); color: inherit; padding: 0 1px; }
+.books-box { margin: 14px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px 0; }
+.books-box summary { cursor: pointer; font-family: var(--sans); font-size: 0.85rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--accent); padding: 6px 0; }
+.book-page { max-width: 680px; line-height: 1.6; }
+.book-page h3 { margin: 1.4em 0 0.4em; }
+.book-page p.cap { font-family: var(--sans); font-size: 0.8rem; color: var(--muted); margin-top: -0.4em; }
+.book-page p.li { padding-left: 1.2em; text-indent: -0.8em; }
+.book-page p.li::before { content: "• "; }
+.book-pic { display: block; margin: 14px 0; padding: 0; border: 0; background: none; cursor: zoom-in; max-width: 100%; }
+.book-pic img { max-width: 100%; max-height: 70vh; display: block; }
+.book-turn { margin: 14px 0; }
+.shelf { list-style: none; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 8px; }
+.shelf-book { display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; align-items: center; }
+.shelf-cover { width: 44px; height: 60px; background: var(--wash); overflow: hidden; }
+.shelf-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
