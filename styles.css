@@ -506,3 +506,12 @@ button.chip { cursor: pointer; background: transparent; }
 .find-skip { opacity: 0.6; }
 .find-skip:hover, .find-skip:focus-within { opacity: 1; }
 .find-stages { margin-bottom: 0; }
+
+/* Drag and drop: a frame round the page while something is dragged over it, a note while a picture downloads. */
+body.drop-ready::after, body.drop-busy::after {
+  content: "Drop pictures here"; position: fixed; inset: 10px; z-index: 30; pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+  border: 2px dashed var(--accent); background: color-mix(in srgb, var(--paper) 70%, transparent);
+  font-family: var(--sans); font-size: 0.85rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--accent);
+}
+body.drop-busy::after { content: "Getting picture…"; }

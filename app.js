@@ -143,6 +143,126 @@
   }
   window.addEventListener('hashchange', render);
 
+  /* ---------- Drag and drop ----------
+   * Drop pictures from Pinterest, Instagram, another tab or Finder anywhere on a page, and they go
+   * into that page's own upload button, as if picked with it. Websites only hand over the picture's
+   * address, so it's downloaded here. Most sites (Pinterest included) won't let another site download
+   * their pictures, so then it's fetched through wsrv.nl, a free public image service that allows it.
+   * A dropped link with no picture goes into the page's link box. */
+  const IMG_PROXY = (u) => `https://wsrv.nl/?url=${encodeURIComponent(u)}`;
+  // The largest picture in a srcset ("a.jpg 1x, b.jpg 2x" or "a.jpg 236w, b.jpg 736w"), else src.
+  const bestSrc = (img) => {
+    const set = (img.getAttribute('srcset') || '').split(/,\s+/).map((c) => c.trim().split(/\s+/))
+      .filter(([u]) => u).map(([u, d = '1x']) => [u, parseFloat(d) || 1]).sort((a, b) => b[1] - a[1]);
+    return set[0]?.[0] || img.getAttribute('src') || '';
+  };
+  const usable = (u) => /^(https?:\/\/|data:image\/)/i.test(u);
+  function droppedImageUrls(dt) {
+    const urls = [];
+    const html = dt.getData('text/html');
+    if (html) new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img').forEach((img) => urls.push(bestSrc(img)));
+    (dt.getData('text/uri-list') || '').split(/\r?\n/).forEach((u) => {
+      if (/^data:image\//i.test(u) || /\.(jpe?g|png|gif|webp|avif|heic)(\?|#|$)/i.test(u)) urls.push(u.trim());
+    });
+    return [...new Set(urls.filter(usable))];
+  }
+  const droppedLink = (dt) => [...(dt.getData('text/uri-list') || '').split(/\r?\n/), dt.getData('text/plain')]
+    .map((u) => u.trim()).find((u) => /^https?:\/\/\S+$/i.test(u)) || '';
+  async function downloadImage(url, i) {
+    const tries = url.startsWith('data:') ? [url] : [url, IMG_PROXY(url)];
+    for (const u of tries) {
+      try {
+        const r = await fetch(u);
+        if (!r.ok) continue;
+        const blob = await r.blob();
+        if (!blob.type.startsWith('image/')) continue;
+        const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace(/\W.*/, '');
+        return new File([blob], `dropped-${Date.now()}-${i + 1}.${ext}`, { type: blob.type });
+      } catch { /* blocked or offline: try the next way */ }
+    }
+    return null;
+  }
+  // Does this file input take this file? Same rules as its accept="…".
+  const accepts = (input, file) => {
+    const list = (input.accept || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const name = (file.name || '').toLowerCase();
+    const type = (file.type || '').toLowerCase();
+    return !list.length || list.some((a) => (a.startsWith('.') ? name.endsWith(a) : a.endsWith('/*') ? type.startsWith(a.slice(0, -1)) : type === a));
+  };
+  // The upload button nearest to where it was dropped that takes this file.
+  const inputFor = (file, target) => {
+    const inputs = $$('input[type="file"]', app).filter((i) => i.id !== 'import-file' && accepts(i, file));
+    for (let el = target; el && el !== document.body; el = el.parentElement) {
+      const near = inputs.find((i) => el.contains(i));
+      if (near) return near;
+    }
+    return inputs[0];
+  };
+  function putFiles(input, files) {
+    const dt = new DataTransfer();
+    // A button read only on Save (a lesson upload) keeps what was already picked; ones that act straight away don't.
+    if (!input.onchange) [...input.files].forEach((f) => dt.items.add(f));
+    files.forEach((f) => dt.items.add(f));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  // Where a dropped link goes on each page; returns true if there was somewhere to put it.
+  function putLink(url, target) {
+    const box = ['#inspo-url', '#f-raw', '#u-links', '#source', '#video-url'].map((s) => $(s, app)).find(Boolean);
+    if (!box) return false;
+    if (box.id === 'u-links') box.value = [box.value.trim(), url].filter(Boolean).join('\n');
+    else if (box.id === 'source' && box.value.trim() && box !== target) return true; // keep a source already typed
+    else box.value = url;
+    box.focus();
+    return true;
+  }
+  const isTextBox = (el) => el?.matches?.('textarea, input:not([type="file"]):not([type="checkbox"]):not([type="radio"])');
+  const hasDropTarget = () => !!$('input[type="file"]:not(#import-file), #inspo-url, #f-raw, #u-links, #source, #video-url', app);
+  let dragDepth = 0;
+  const dropLook = (on) => document.body.classList.toggle('drop-ready', on);
+  document.addEventListener('dragenter', (e) => { if (hasDropTarget()) { dragDepth++; dropLook(true); } e.preventDefault(); });
+  document.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) dropLook(false); });
+  // Always taken, so a picture dropped by mistake doesn't open in place of the app.
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', async (e) => {
+    dragDepth = 0;
+    dropLook(false);
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    // Read everything now: the browser empties dataTransfer once this handler awaits.
+    let files = [...dt.files];
+    const urls = files.length ? [] : droppedImageUrls(dt);
+    const link = droppedLink(dt);
+    // Plain text dropped into a text box: let the browser put it there as usual.
+    if (!files.length && !urls.length && isTextBox(e.target)) return;
+    e.preventDefault();
+    if (!hasDropTarget()) return;
+    if (urls.length) {
+      document.body.classList.add('drop-busy');
+      files = (await Promise.all(urls.slice(0, 10).map(downloadImage))).filter(Boolean);
+      document.body.classList.remove('drop-busy');
+    }
+    if (files.length) {
+      // Group by the upload button each file belongs in (a lesson takes photos and PDFs separately).
+      const groups = new Map();
+      const left = [];
+      files.forEach((f) => {
+        const input = inputFor(f, e.target);
+        if (input) groups.set(input, [...(groups.get(input) || []), f]);
+        else left.push(f);
+      });
+      groups.forEach((fs, input) => putFiles(input, fs));
+      if (urls.length && link && !/\.(jpe?g|png|gif|webp|avif)(\?|$)/i.test(link) && $('#source', app) && !$('#source', app).value.trim()) $('#source', app).value = link;
+      if (left.length && !groups.size) alert(`This page can't take ${left.length > 1 ? 'those files' : `"${left[0].name}"`}. Pictures, videos and PDFs go in where there's an upload button.`);
+      return;
+    }
+    if (link && putLink(link, e.target)) {
+      if (urls.length) alert("Couldn't download that picture, so its link is in the box instead. To keep the picture itself, save it to your computer and drag it in from there.");
+      return;
+    }
+    if (urls.length) alert("Couldn't download that picture. Save it to your computer, then drag it in from there.");
+  });
+
   function notFound(what) {
     app.innerHTML = `<p>We couldn't find that ${esc(what.toLowerCase())}. It may have been deleted. <a href="#/skills">Back to Skills</a></p>`;
   }
@@ -1862,7 +1982,19 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* private mode */ } },
   };
   const OPENAI_DEFAULT_MODEL = 'gpt-6-sol';
-  const getKey = () => store.get('openaiKey');
+  /* The key is shared with your other apps: on the website they all live at the same address,
+   * so a key saved in any of them works here too. Language and Dream Journal save it in quote
+   * marks ("sk-…"), this app without, so read both, and save in the format already there. */
+  const getKey = () => {
+    const raw = store.get('openaiKey').trim();
+    if (raw.startsWith('"')) { try { return String(JSON.parse(raw)).trim(); } catch { /* use as it is */ } }
+    return raw;
+  };
+  const setKey = (key) => {
+    if (!key) return store.set('openaiKey', '');
+    const quoted = store.get('openaiKey').trim().startsWith('"');
+    store.set('openaiKey', quoted ? JSON.stringify(key) : key);
+  };
   const OPENAI_BACKUP_MODEL = 'gpt-6.1-sol'; // same price; tried if the key can't use the others
   // "GPT-6 Sol" -> "gpt-6-sol", so a display name typed in Settings still works.
   const modelId = (name) => name.trim().toLowerCase().replace(/\s+/g, '-');
@@ -2004,13 +2136,13 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     $('#ai-save').onclick = () => {
       // An empty box means "keep the saved key"; Remove clears it.
       const key = $('#key-openai').value.trim();
-      if (key) store.set('openaiKey', key);
+      if (key) setKey(key);
       const m = modelId($('#openai-model').value);
       store.set('openaiModel', m && m !== OPENAI_DEFAULT_MODEL ? m : '');
       render().then(() => { const n = $('#ai-note'); if (n) n.textContent = 'Saved'; });
     };
     const clear = $('#key-clear');
-    if (clear) clear.onclick = () => { store.set('openaiKey', ''); render(); };
+    if (clear) clear.onclick = () => { setKey(''); render(); };
   }
 
   async function viewIdeas() {
