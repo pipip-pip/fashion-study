@@ -191,7 +191,8 @@ label {
 #lightbox img { max-width: 96vw; max-height: 94vh; display: block; cursor: zoom-out; }
 
 .pdf-reader { display: block; width: 100%; height: 80vh; margin-top: 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); }
-label.btn { display: inline-block; margin: 6px 0 0; cursor: pointer; font-size: inherit; letter-spacing: normal; color: inherit; }
+/* A file picker dressed as a button: same size and lettering as the real buttons beside it. */
+label.btn { display: inline-block; margin: 0; cursor: pointer; font-size: 0.8rem; letter-spacing: 0.04em; color: var(--ink); }
 label.link { cursor: pointer; margin: 0; color: var(--accent); text-decoration: underline; letter-spacing: normal; }
 
 /* ---------- Diagrams ---------- */
@@ -468,6 +469,7 @@ label.todo { margin: 0; font-family: inherit; font-size: inherit; letter-spacing
 .asked-q .qa-a { margin-top: 6px; }
 
 /* Research finds: small cards in a loose two-column board */
+.find-paste { margin: 14px 0 12px; border-color: var(--line); } /* same soft frame and gap as the other tabs */
 .find-paste textarea { min-height: 72px; }
 .find-filter { margin: 18px 0 4px; }
 button.chip { cursor: pointer; background: transparent; }
@@ -540,3 +542,50 @@ mark { background: color-mix(in srgb, var(--progress) 30%, transparent); color: 
 .shelf-book { display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; align-items: center; }
 .shelf-cover { width: 44px; height: 60px; background: var(--wash); overflow: hidden; }
 .shelf-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.error { color: var(--danger); }
+.book-hit-cap { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.book-hit-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.book-hit-pic { aspect-ratio: 1 / 1; }
+
+/* Reader: the page's pictures first, big; the text folded underneath. */
+.book-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 16px 0; }
+.book-gallery figure { margin: 0; }
+.book-gallery .book-pic { margin: 0; width: 100%; }
+.book-gallery .book-pic img { width: 100%; max-height: 60vh; object-fit: contain; background: var(--wash); }
+.book-gallery figcaption { font-family: var(--sans); font-size: 0.8rem; color: var(--muted); margin-top: 6px; }
+.book-text { margin: 18px 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.book-text summary { cursor: pointer; font-family: var(--sans); font-size: 0.8rem; letter-spacing: 0.04em; color: var(--accent); padding: 6px 0; }
+
+/* Picture summary: a deck of cards, each one picture or diagram with one short line. */
+.vs-deck { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.vs-card { margin: 0; background: var(--card); border: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
+.vs-ghost { min-height: 280px; background: linear-gradient(100deg, var(--card) 30%, var(--wash) 50%, var(--card) 70%); background-size: 300% 100%; animation: vs-shimmer 1.6s linear infinite; }
+@keyframes vs-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .vs-ghost { animation: none; } }
+.vs-visual { background: var(--wash); min-height: 200px; display: flex; flex-direction: column; justify-content: center; }
+.vs-pic { padding: 0; border: 0; background: none; cursor: zoom-in; display: block; width: 100%; }
+.vs-pic img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; display: block; } /* whole picture, never cropped */
+.vs-source { display: block; padding: 4px 10px; background: var(--card); border-top: 1px solid var(--line); }
+.vs-dg { padding: 12px; background: var(--paper); }
+.vs-missing { padding: 20px; text-align: center; }
+.vs-card figcaption { padding: 12px 14px 14px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: baseline; }
+.vs-card figcaption strong { font-family: var(--sans); font-size: 0.9rem; }
+.vs-card figcaption > span:last-child { grid-column: 2; font-size: 0.95rem; }
+.vs-n { grid-row: span 2; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: var(--paper); font-family: var(--sans); font-size: 0.75rem; display: inline-flex; align-items: center; justify-content: center; }
+/* Drawn diagrams: steps, correct vs mistake, parts, kit. Big shapes, few words. */
+.vs-flow { list-style: none; margin: 0; padding: 16px 14px; display: flex; flex-direction: column; align-items: center; gap: 22px; counter-reset: vs; }
+.vs-flow li { counter-increment: vs; background: var(--card); border: 1.5px solid var(--ink); border-radius: 10px; padding: 8px 14px; font-family: var(--sans); font-size: 0.85rem; text-align: center; min-width: 60%; position: relative; display: flex; align-items: center; gap: 10px; }
+.vs-flow li::before { content: counter(vs); font-size: 1.1rem; font-weight: 600; color: var(--dg-hi); }
+.vs-flow li:not(:last-child)::after { content: "↓"; position: absolute; left: 50%; bottom: -21px; transform: translateX(-50%); color: var(--muted); font-size: 1rem; }
+.vs-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px; }
+.vs-compare > div { background: var(--card); border: 2px solid; border-radius: 10px; padding: 12px; font-family: var(--sans); font-size: 0.85rem; text-align: center; }
+.vs-compare span { display: block; font-weight: 600; font-size: 1rem; margin-bottom: 6px; }
+.vs-good { border-color: var(--dg-ok) !important; } .vs-good span { color: var(--dg-ok); }
+.vs-bad { border-color: var(--dg-bad) !important; } .vs-bad span { color: var(--dg-bad); }
+.vs-parts { padding: 16px 14px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.vs-parts-name { background: var(--ink); color: var(--paper); border-radius: 999px; padding: 8px 16px; font-family: var(--sans); font-weight: 600; font-size: 0.9rem; }
+.vs-parts ul { list-style: none; margin: 0; padding: 12px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; border-top: 2px solid var(--ink); }
+.vs-parts li { background: var(--card); border: 1.5px solid var(--dg-hi); border-radius: 8px; padding: 6px 10px; font-family: var(--sans); font-size: 0.8rem; position: relative; }
+.vs-parts li::before { content: ""; position: absolute; left: 50%; top: -14px; height: 12px; border-left: 2px solid var(--ink); }
+.vs-kit { list-style: none; margin: 0; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
+.vs-kit li { background: var(--card); border: 1.5px solid var(--line); border-radius: 10px; padding: 14px 8px; font-family: var(--sans); font-size: 0.8rem; text-align: center; }

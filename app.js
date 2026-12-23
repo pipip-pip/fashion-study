@@ -1228,7 +1228,9 @@ Write my textbook page for this lesson.` });
     if (!raw.entries) await db.put('lessons', l); // finish converting an older lesson
     let editing = null;  // entry id being edited, or 'new'
     let writing = null;  // streamed textbook text while OpenAI is writing
-    let tab = focus ? 'research' : l.textbook ? 'book' : 'uploads';
+    let tab = focus ? 'research' : l.visual ? 'pics' : l.textbook ? 'book' : 'uploads';
+    let making = false;   // picture summary being made
+    let picsError = '';
     const save = async () => { l.updated = Date.now(); await db.put('lessons', l); };
     const findTag = { tag: '' };
     let pendingFocus = focus;
@@ -1288,6 +1290,21 @@ Write my textbook page for this lesson.` });
         <div class="card-body textbook">${renderTextbook(l.textbook.text, urls)}</div>`;
     };
 
+    const picsHtml = async () => {
+      const has = l.entries.length || l.textbook || l.finds.length;
+      const button = (label) => (getKey() && has && !making ? `<button type="button" class="primary" id="make-pics">${label}</button>` : '');
+      const err = picsError ? `<p class="small error">${picsError}</p>` : '';
+      if (making) return `<div class="vs-making"><div class="vs-deck">${'<div class="vs-card vs-ghost"></div>'.repeat(4)}</div>
+        <p class="muted small">Picking pictures from your photos and books, and drawing diagrams… this takes a minute.</p></div>`;
+      if (!l.visual) return `${err}<div class="empty"><p>No picture summary yet.</p>
+        <p>${has ? 'This lesson as a few picture cards: your photos, pictures from your books and simple diagrams, with one short line each.' : 'Add photos, notes or research to the lesson first.'}</p>
+        <p>${button('Make picture summary')}</p></div>${keyHint()}`;
+      const stale = l.visual.stamp !== lessonStamp(l);
+      return `${err}${await pictureCardsHtml(l.visual, lessonPhotos(l))}
+        <div class="row" style="margin-top:14px">${button(stale ? 'Update with the new material' : 'Make it again')}
+        <span class="small muted">${stale ? 'The lesson has changed since these were made. ' : ''}Made by AI ${new Date(l.visual.written).toLocaleDateString()}: check anything important.</span></div>`;
+    };
+
     const paint = async () => {
       const draft = $('#f-raw')?.value; // keep a half-typed find across repaints
       const typing = document.activeElement?.id === 'f-raw';
@@ -1305,12 +1322,13 @@ Write my textbook page for this lesson.` });
         <p class="muted">${esc(fmtDate(l.date))}</p>
         ${l.techniques.length ? `<p>${l.techniques.filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join(' ')}</p>` : ''}
         <div class="seg" role="tablist">
+          <button type="button" data-view="pics"${tab === 'pics' ? ' class="primary"' : ''}>Picture summary</button>
           <button type="button" data-view="book"${tab === 'book' ? ' class="primary"' : ''}>Textbook page</button>
           <button type="button" data-view="uploads"${tab === 'uploads' ? ' class="primary"' : ''}>What I uploaded (${l.entries.length})</button>
           <button type="button" data-view="research"${tab === 'research' ? ' class="primary"' : ''}>Research (${l.finds.length})</button>
           <button type="button" data-view="books"${tab === 'books' ? ' class="primary"' : ''}>📚 From my books</button>
         </div>
-        ${tab === 'books' ? `<div style="margin-top:14px">${await booksPanelHtml(l)}</div>` : tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
+        ${tab === 'pics' ? `<div style="margin-top:14px">${await picsHtml()}</div>` : tab === 'books' ? `<div style="margin-top:14px">${await booksPanelHtml(l)}</div>` : tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
           <div class="row" style="margin:14px 0">
             ${canWrite ? `<button type="button" class="primary" id="write">${l.textbook ? 'Update from my uploads' : 'Write my textbook page'}</button>` : ''}
             ${writing !== null ? '<span class="muted small">Writing… this takes a minute or two.</span>' : ''}
@@ -1328,6 +1346,22 @@ Write my textbook page for this lesson.` });
     const wire = () => {
       $$('[data-view]').forEach((b) => { b.onclick = () => { tab = b.dataset.view; paint(); }; });
       if (tab === 'research') wireResearch(l, findTag, paint);
+      if (tab === 'pics') wirePictureCards();
+      if ($('#make-pics')) $('#make-pics').onclick = async () => {
+        making = true;
+        picsError = '';
+        await paint();
+        try {
+          const vs = await makePictureCards(await lessonPictureInput(l));
+          vs.stamp = lessonStamp(l);
+          await updateLesson(l.id, (x) => { x.visual = vs; });
+          l.visual = vs;
+        } catch (err) {
+          picsError = askError(err).replace("That question didn't go through", "The picture summary didn't get made");
+        }
+        making = false;
+        if (location.hash.startsWith(`#/lesson/${l.id}`)) paint(); // unless you've gone to another page meanwhile
+      };
       if ($('#add')) $('#add').onclick = () => { editing = 'new'; paint().then(() => $('#u-text').focus()); };
       $$('[data-edit]').forEach((b) => { b.onclick = () => { editing = b.dataset.edit; paint(); }; });
       $$('[data-del]').forEach((b) => { b.onclick = async () => {
@@ -2290,15 +2324,6 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
     return { hits, q };
   }
 
-  // A short bit of the page around the best match, with the matched words marked.
-  function bookSnippet(text, x) {
-    const low = text.toLowerCase();
-    const key = x.phrasesHere[0] || [...x.found].sort((a, b) => b.length - a.length)[0];
-    const at = Math.max(0, low.indexOf(key));
-    const start = Math.max(0, text.lastIndexOf(' ', Math.max(0, at - 90)));
-    const end = text.indexOf(' ', Math.min(text.length, at + 170));
-    return markWords(`${start > 0 ? '…' : ''}${text.slice(start, end < 0 ? undefined : end).trim()}${end > 0 ? '…' : ''}`, [...x.phrasesHere, ...x.rare]);
-  }
   const markWords = (text, words) => {
     let h = esc(text);
     const list = [...new Set(words)].filter(Boolean).sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -2325,14 +2350,17 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
       }
       const recs = (await Promise.all(ids.map((id) => db.get('shelfPics', id)))).filter(Boolean);
       const best = recs.sort((m, n) => n.blob.size - m.blob.size)[0];
-      const pic = !!best;
       const src = best ? urlFor(best.blob) : await picUrl(x.d.b.cover);
+      // Under the picture: its caption from the book, and the words that matched, instead of a block of text.
+      const cap = best ? x.d.b.pages.slice(x.d.i, x.d.i + 3).flatMap(pagePics).find((pp) => pp.id === best.id)?.cap || '' : '';
+      const chips = [...new Set([...x.phrasesHere, ...x.rare])].slice(0, 4);
       return `<a class="book-hit" href="#/read/${x.d.b.id}/${x.d.i}?q=${words}">
-        <span class="book-hit-pic${pic ? '' : ' is-cover'}">${src ? `<img src="${src}" alt="">` : ''}</span>
+        <span class="book-hit-pic${best ? '' : ' is-cover'}">${src ? `<img src="${src}" alt="">` : ''}</span>
         <span class="book-hit-text">
           <span class="small muted">${esc(shortTitle(x.d.b.title))} · ${esc(pageLabel(x.d.b, p))}</span>
           ${p.s ? `<strong>${esc(p.s)}</strong>` : ''}
-          <span class="small">${bookSnippet(p.t, x)}</span>
+          ${cap ? `<span class="small book-hit-cap">${esc(cap)}</span>` : ''}
+          ${chips.length ? `<span class="book-hit-chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</span>` : ''}
         </span></a>`;
     }));
     return `<p class="small muted">Pages in your books that match this ${l.topic ? 'topic' : 'lesson'}, best first. Tap one to read it.</p>
@@ -2340,7 +2368,8 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
       <p class="small muted">Matched on: ${esc([...q.weights.keys()].slice(0, 12).join(', '))}${q.weights.size > 12 ? '…' : ''}</p>`;
   }
 
-  // One page of a book, with its pictures. ← → (or the buttons) turn pages.
+  // One page of a book, pictures first: the page's pictures, then (if made) its picture cards,
+  // then the text folded away. ← → (or the buttons) turn pages.
   async function viewRead(bookId, index, query) {
     const book = await db.get('shelf', bookId);
     if (!book) return notFound('Book');
@@ -2349,31 +2378,59 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
     const words = (qs.get('q') || '').split('|').filter(Boolean);
     const p = book.pages[i];
     const keep = query ? `?${query}` : '';
-    let h = p.h;
-    // Mark matched words in the text (not inside tags), then swap picture ids for real pictures.
-    if (words.length) h = h.split(/(<[^>]+>)/).map((part) => (part.startsWith('<') ? part : markWords(new DOMParser().parseFromString(part, 'text/html').body.textContent, words))).join('');
-    const ids = [...h.matchAll(/data-pic="([^"]+)"/g)].map((m) => m[1]);
-    const urls = Object.fromEntries(await Promise.all(ids.map(async (id) => [id, await picUrl(id)])));
-    h = h.replace(/<img data-pic="([^"]+)" alt="">/g, (_, id) => (urls[id] ? `<button type="button" class="book-pic"><img src="${urls[id]}" alt="Picture from ${esc(book.title)}"></button>` : ''));
-    app.innerHTML = `
-      <p class="small"><a href="#" id="read-back">← Back</a></p>
-      <p class="small muted">${esc(book.title)}${book.author ? ` · ${esc(book.author)}` : ''}</p>
-      <h1>${esc(p.s || book.title)}</h1>
-      <p class="muted">${esc(pageLabel(book, p))}${p.n ? ' in the printed book' : ''}</p>
-      <div class="row spread book-turn">
+    const where = `${shortTitle(book.title)}, ${pageLabel(book, p)}`;
+    const pics = (await Promise.all(pagePics(p).map(async (x) => ({ ...x, src: await picUrl(x.id) })))).filter((x) => x.src);
+    // The text without its pictures and captions (they're shown above), with matched words marked.
+    let text = p.h.replace(/<img data-pic="[^"]+" alt="">/g, '').replace(/<p class="cap">[\s\S]*?<\/p>/g, '');
+    if (words.length) text = text.split(/(<[^>]+>)/).map((part) => (part.startsWith('<') ? part : markWords(new DOMParser().parseFromString(part, 'text/html').body.textContent, words))).join('');
+    const turn = `<div class="row spread book-turn">
         ${i > 0 ? `<a class="btn" href="#/read/${book.id}/${i - 1}${keep}">← Page before</a>` : '<span></span>'}
         ${i < book.pages.length - 1 ? `<a class="btn" href="#/read/${book.id}/${i + 1}${keep}">Next page →</a>` : ''}
-      </div>
-      <article class="book-page">${h}</article>
-      <div class="row spread book-turn">
-        ${i > 0 ? `<a class="btn" href="#/read/${book.id}/${i - 1}${keep}">← Page before</a>` : '<span></span>'}
-        ${i < book.pages.length - 1 ? `<a class="btn" href="#/read/${book.id}/${i + 1}${keep}">Next page →</a>` : ''}
-      </div>
-      <p class="small muted">From your own copy of the book, kept in this browser only.</p>`;
-    // Turning pages replaces this page in the history, so Back still goes straight back to the lesson.
-    $$('.book-turn a').forEach((a) => { a.onclick = (e) => { e.preventDefault(); location.replace(a.getAttribute('href')); }; });
-    $('#read-back').onclick = (e) => { e.preventDefault(); history.length > 1 ? history.back() : (location.hash = '#/course'); };
-    $$('.book-pic img').forEach((img) => { img.parentElement.onclick = () => openLightbox(img.src, img.alt); });
+      </div>`;
+    let making = false;
+    let err = '';
+    const canExplain = p.t.length > 200 || pics.length;
+    const explainHtml = async () => {
+      if (making) return `<div class="vs-deck">${'<div class="vs-card vs-ghost"></div>'.repeat(3)}</div><p class="muted small">Turning this page into picture cards… this takes a minute.</p>`;
+      const e = err ? `<p class="small error">${err}</p>` : '';
+      if (p.vx) return `${e}<h2>This page in pictures</h2>${await pictureCardsHtml(p.vx)}
+        <p class="small muted">Made by AI from this page: check anything important. ${getKey() ? '<button type="button" class="link small" id="explain">Make it again</button>' : ''}</p>`;
+      if (!canExplain) return e;
+      return `${e}<p>${getKey() ? '<button type="button" class="primary" id="explain">Explain this page in pictures</button>' : `<span class="small muted">Add your OpenAI key in <a href="#/settings">Settings</a> to have this page explained in pictures.</span>`}</p>`;
+    };
+    const paint = async () => {
+      app.innerHTML = `
+        <p class="small"><a href="#" id="read-back">← Back</a></p>
+        <p class="small muted">${esc(book.title)}${book.author ? ` · ${esc(book.author)}` : ''}</p>
+        <h1>${esc(p.s || book.title)}</h1>
+        <p class="muted">${esc(pageLabel(book, p))}${p.n ? ' in the printed book' : ''}</p>
+        ${turn}
+        ${pics.length ? `<div class="book-gallery">${pics.map((x) => `<figure><button type="button" class="book-pic"><img src="${x.src}" alt="${esc(x.cap || `Picture from ${where}`)}"></button>${x.cap ? `<figcaption>${esc(x.cap)}</figcaption>` : ''}</figure>`).join('')}</div>` : ''}
+        <div id="page-vs">${await explainHtml()}</div>
+        <details class="book-text"${pics.length || p.vx ? '' : ' open'}><summary>Read the page's text</summary><article class="book-page">${text}</article></details>
+        ${turn}
+        <p class="small muted">From your own copy of the book, kept in this browser only.</p>`;
+      // Turning pages replaces this page in the history, so Back still goes straight back to the lesson.
+      $$('.book-turn a').forEach((a) => { a.onclick = (e) => { e.preventDefault(); location.replace(a.getAttribute('href')); }; });
+      $('#read-back').onclick = (e) => { e.preventDefault(); history.length > 1 ? history.back() : (location.hash = '#/course'); };
+      $$('.book-pic img').forEach((img) => { img.parentElement.onclick = () => openLightbox(img.src, img.alt); });
+      wirePictureCards();
+      if ($('#explain')) $('#explain').onclick = async () => {
+        making = true;
+        err = '';
+        $('#page-vs').innerHTML = await explainHtml();
+        try {
+          p.vx = await makePictureCards({ title: `${p.s || book.title} (${where})`, material: p.t,
+            bookPics: pagePics(p).map((x) => ({ pic: x.id, book: book.id, page: i, where, cap: x.cap })) });
+          await db.put('shelf', book); // kept with the book, so it's there next time
+        } catch (e) {
+          err = askError(e).replace("That question didn't go through", 'The picture cards didn\'t get made');
+        }
+        making = false;
+        if (location.hash.startsWith(`#/read/${book.id}/${i}`)) paint();
+      };
+    };
+    await paint();
     const onKey = (e) => {
       if (e.target.closest?.('input, textarea')) return;
       if (e.key === 'ArrowLeft' && i > 0) location.replace(`#/read/${book.id}/${i - 1}${keep}`);
@@ -2439,6 +2496,147 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
       render();
     }; });
   }
+
+  /* ---------- Picture summaries ----------
+   * For learning from pictures, not paragraphs. OpenAI gets the material (a lesson, or one book page)
+   * plus every picture it could use: your own lesson photos, pictures from the matching pages of
+   * your books (it sees them), and the app's own step diagrams. It sends back 4–8 cards, each one
+   * picture with a single short line. When no picture shows a point, it asks for a simple diagram
+   * the app draws itself (steps, correct vs mistake, parts of a thing, a tool kit).
+   *   { cards: [{ title, caption, visual }], refs: { B1: { pic, book, page, where, cap } }, written, stamp }
+   */
+  const VISUAL_SYSTEM = `You make picture summaries for a fashion design student who finds it very hard to learn from text and learns from pictures. Turn the material into a short deck of picture cards.
+
+Reply with JSON only:
+{"cards":[{"title":"","caption":"","visual":{}}]}
+
+Rules:
+- 4 to 8 cards, in learning order: what it is, what you need, how it's done, what goes wrong, where it's used. Skip any that the material doesn't cover.
+- "title": at most 5 words. "caption": one sentence, at most 18 words, everyday words, with the proper term once.
+- Each card has exactly one "visual", one of:
+  {"type":"book","id":"B3"}  a book picture from the list. You can see them: use one only if it really shows the card's point.
+  {"type":"photo","n":2}  one of the student's own photos
+  {"type":"technique","id":"french-seam","step":2}  a step diagram from the app's library, only if listed and an exact match
+  {"type":"flow","steps":["","",""]}  2 to 5 steps in order, each at most 4 words
+  {"type":"compare","good":"","bad":""}  the correct way vs a common mistake, each at most 8 words
+  {"type":"parts","name":"","parts":["",""]}  a thing and its 2 to 6 parts, each at most 3 words
+  {"type":"kit","items":["",""]}  2 to 8 tools or materials, each at most 3 words
+- Use real pictures first: book pictures and the student's photos wherever one fits. Use each picture once at most. Use the drawn types only when no picture shows the point.
+- Stay accurate and stick to the material. Don't invent class details. British English.`;
+
+  // The pictures on a book page, each with the caption printed under it (if the book has one).
+  function pagePics(p) {
+    const out = [];
+    for (const part of p.h.split(/(?=<img data-pic=)/)) {
+      const id = (part.match(/^<img data-pic="([^"]+)"/) || [])[1];
+      if (!id) continue;
+      const cap = (part.match(/<p class="cap">([\s\S]*?)<\/p>/) || [])[1] || '';
+      out.push({ id, cap: clean(new DOMParser().parseFromString(cap, 'text/html').body.textContent) });
+    }
+    return out;
+  }
+
+  // The diagrams the app already has, as a list OpenAI can choose from.
+  const techniqueCatalogue = () => Object.entries(LESSONS).flatMap(([id, les]) => (les.steps || [])
+    .map((s, i) => `${id} step ${i + 1}: ${s.caption.replace(/\s+/g, ' ').slice(0, 140)}`)).join('\n');
+
+  // Ask for the cards. bookPics: [{ pic, book, page, where, cap }]; photos: blobs.
+  async function makePictureCards({ title, material, photos = [], bookPics = [] }) {
+    const content = [];
+    for (const [i, b] of photos.slice(0, 8).entries()) {
+      content.push({ type: 'text', text: `Photo ${i + 1} (the student's own):` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await thumbOf(b)).split(',')[1] } });
+    }
+    const refs = {};
+    for (const [i, x] of bookPics.slice(0, 14).entries()) {
+      const rec = await db.get('shelfPics', x.pic);
+      if (!rec) continue;
+      const id = `B${i + 1}`;
+      refs[id] = x;
+      content.push({ type: 'text', text: `${id}: from ${x.where}${x.cap ? `. Caption in the book: "${x.cap}"` : ''}` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await thumbOf(rec.blob)).split(',')[1] } });
+    }
+    content.push({ type: 'text', text: `The app's step diagrams you can use:\n${techniqueCatalogue()}\n\nTopic: ${title}\n\nThe material:\n"""\n${material.slice(0, 30000)}\n"""\n\nMake the picture cards.` });
+    const text = await aiStream({ system: VISUAL_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 6000, json: true });
+    let cards;
+    try { cards = JSON.parse(text).cards; } catch { throw new Error("OpenAI's reply wasn't in the expected shape. Try again"); }
+    if (!Array.isArray(cards) || !cards.length) throw new Error('OpenAI sent back no cards. Try again');
+    // Keep only visuals that point at something real.
+    const used = new Set();
+    cards = cards.slice(0, 8).map((c) => {
+      const v = c.visual || {};
+      let ok = false;
+      if (v.type === 'book') ok = !!refs[v.id] && !used.has(v.id);
+      else if (v.type === 'photo') ok = Number.isInteger(v.n) && v.n >= 1 && v.n <= Math.min(8, photos.length) && !used.has(`p${v.n}`);
+      else if (v.type === 'technique') ok = !!LESSONS[v.id]?.steps?.[v.step - 1];
+      else if (v.type === 'flow') ok = Array.isArray(v.steps) && v.steps.length >= 2;
+      else if (v.type === 'compare') ok = !!(v.good && v.bad);
+      else if (v.type === 'parts') ok = Array.isArray(v.parts) && v.parts.length >= 2;
+      else if (v.type === 'kit') ok = Array.isArray(v.items) && v.items.length >= 1;
+      if (ok && v.type === 'book') used.add(v.id);
+      if (ok && v.type === 'photo') used.add(`p${v.n}`);
+      return { title: String(c.title || '').slice(0, 60), caption: String(c.caption || '').slice(0, 200), visual: ok ? v : null };
+    }).filter((c) => c.visual); // a card without its picture isn't worth showing
+    if (!cards.length) throw new Error('OpenAI picked no usable pictures. Try again');
+    return { cards, refs, written: Date.now() };
+  }
+
+  // One card's picture or diagram, as HTML.
+  async function visualHtml(v, refs, photos) {
+    if (!v) return '';
+    const t = (s) => esc(String(s || ''));
+    if (v.type === 'book') {
+      const r = refs[v.id];
+      const src = await picUrl(r.pic);
+      if (!src) return `<div class="vs-missing small muted">That book's picture isn't in this browser. Add the book in Settings.</div>`;
+      return `<button type="button" class="vs-pic" data-big="${src}"><img src="${src}" alt="${t(r.cap || `Picture from ${r.where}`)}"></button>
+        <a class="vs-source small" href="#/read/${r.book}/${r.page}">${t(r.where)} →</a>`;
+    }
+    if (v.type === 'photo') {
+      const b = photos[v.n - 1];
+      if (!b) return '';
+      const src = urlFor(b);
+      return `<button type="button" class="vs-pic" data-big="${src}"><img src="${src}" alt="Your photo ${v.n}"></button><span class="vs-source small muted">Your photo ${v.n}</span>`;
+    }
+    if (v.type === 'technique') {
+      const s = LESSONS[v.id].steps[v.step - 1];
+      return `<div class="vs-dg">${s.svg}</div><a class="vs-source small" href="#/technique/${v.id}">${t(TECH[v.id]?.name || v.id)}, step ${v.step} →</a>`;
+    }
+    if (v.type === 'flow') return `<ol class="vs-flow">${v.steps.slice(0, 5).map((s) => `<li>${t(s)}</li>`).join('')}</ol>`;
+    if (v.type === 'compare') return `<div class="vs-compare"><div class="vs-good"><span>✓ Correct</span>${t(v.good)}</div><div class="vs-bad"><span>✕ Mistake</span>${t(v.bad)}</div></div>`;
+    if (v.type === 'parts') return `<div class="vs-parts"><div class="vs-parts-name">${t(v.name)}</div><ul>${v.parts.slice(0, 6).map((p) => `<li>${t(p)}</li>`).join('')}</ul></div>`;
+    if (v.type === 'kit') return `<ul class="vs-kit">${v.items.slice(0, 8).map((p) => `<li>${t(p)}</li>`).join('')}</ul>`;
+    return '';
+  }
+
+  async function pictureCardsHtml(vs, photos = []) {
+    const cards = await Promise.all(vs.cards.map(async (c, i) => `<figure class="vs-card">
+        <div class="vs-visual">${await visualHtml(c.visual, vs.refs || {}, photos)}</div>
+        <figcaption><span class="vs-n">${i + 1}</span><strong>${esc(c.title)}</strong><span>${esc(c.caption)}</span></figcaption>
+      </figure>`));
+    return `<div class="vs-deck">${cards.join('')}</div>`;
+  }
+  function wirePictureCards() {
+    $$('.vs-pic').forEach((b) => { b.onclick = () => openLightbox(b.dataset.big, b.querySelector('img').alt); });
+  }
+
+  // The material and pictures for a lesson's summary: notes, textbook page, finds, matching book pages.
+  async function lessonPictureInput(l) {
+    const notes = [...l.entries].sort((a, b) => a.created - b.created)
+      .map((e) => [e.title, e.text, e.caption, ...(e.links || [])].filter(Boolean).join('\n')).filter(Boolean).join('\n---\n');
+    const finds = l.finds.map((f) => [f.title, f.gist, f.why].filter(Boolean).join(': ')).filter(Boolean).join('\n');
+    const material = [notes && `My notes:\n${notes}`, l.textbook?.text && `My textbook page:\n${l.textbook.text}`, finds && `My research finds:\n${finds}`].filter(Boolean).join('\n\n');
+    const { hits } = await bookMatches(l);
+    const bookPics = [];
+    for (const x of hits.slice(0, 7)) {
+      const p = x.d.b.pages[x.d.i];
+      const where = `${shortTitle(x.d.b.title)}, ${pageLabel(x.d.b, p)}${p.s ? ` (${p.s})` : ''}`;
+      for (const pic of pagePics(p).slice(0, 3)) bookPics.push({ pic: pic.id, book: x.d.b.id, page: x.d.i, where, cap: pic.cap });
+    }
+    return { title: l.title || 'Untitled lesson', material, photos: lessonPhotos(l), bookPics };
+  }
+  // Changes when the lesson's content does, so an old summary can say it's out of date.
+  const lessonStamp = (l) => `${uploadsStamp(l)}#${l.textbook?.written || 0}#${l.finds.length}`;
 
   /* ---------- Ideas (casual: reference photos in, OpenAI's thoughts out) ---------- */
 
