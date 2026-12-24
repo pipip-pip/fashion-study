@@ -589,3 +589,10 @@ mark { background: color-mix(in srgb, var(--progress) 30%, transparent); color: 
 .vs-parts li::before { content: ""; position: absolute; left: 50%; top: -14px; height: 12px; border-left: 2px solid var(--ink); }
 .vs-kit { list-style: none; margin: 0; padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
 .vs-kit li { background: var(--card); border: 1.5px solid var(--line); border-radius: 10px; padding: 14px 8px; font-family: var(--sans); font-size: 0.8rem; text-align: center; }
+
+/* Textbook page: pictures and diagrams right in the page, big and framed, short text around them. */
+.textbook .tb-fig { margin: 18px 0; max-width: 520px; }
+.textbook .tb-fig .vs-pic img, .textbook .tb-fig .lesson-pic img { width: 100%; max-height: 420px; object-fit: contain; background: var(--wash); aspect-ratio: auto; }
+.textbook .tb-fig figcaption { font-family: var(--sans); font-size: 0.8rem; color: var(--muted); margin-top: 6px; }
+.textbook .tb-drawn { background: var(--wash); border: 1px solid var(--line); }
+.textbook .tb-drawn .vs-source { background: transparent; }

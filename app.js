@@ -1086,7 +1086,6 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
           const pics = lessonPhotos(l).length;
           const pdfs = lessonPdfs(l).length;
           const meta = [fmtDate(l.date),
-            `${l.entries.length} upload${l.entries.length === 1 ? '' : 's'}`,
             pics && `${pics} photo${pics > 1 ? 's' : ''}`,
             pdfs && `${pdfs} PDF${pdfs > 1 ? 's' : ''}`,
             l.finds.length && `${l.finds.length} research find${l.finds.length > 1 ? 's' : ''}`,
@@ -1101,23 +1100,36 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   }
 
   /* A lesson folder works like this:
-   *   1. You add uploads: each one is any mix of photos, PDFs, links and a note
-   *      ({ kind: 'upload', photos, pdfs: [{ name, blob }], links, text }). PDFs are sent to OpenAI whole.
-   *   2. OpenAI turns all of them into the lesson's textbook page (l.textbook), laid out like a Skills card,
-   *      filling in the explanations your notes skip. Your photos appear in it as figures.
-   * Entries from the older one-kind-at-a-time folders still show under "What I uploaded". */
+   *   1. You add research: anything you found, pasted on the Research tab, with pictures, PDFs and
+   *      other files attached (l.finds, see "Research finds" below). PDFs are sent to OpenAI whole.
+   *   2. OpenAI turns it into the lesson's textbook page (l.textbook), filling in the explanations your
+   *      finds skip. The page is picture-led: your pictures, pictures from your books (l.textbook.refs),
+   *      the app's step diagrams and simple drawn diagrams sit right in it, with short text around them.
+   * Lessons used to have a separate "What I uploaded" list (l.entries). Opening a lesson moves those
+   * into its research (moveUploadsToResearch), keeping the originals in l.movedEntries just in case. */
 
   const TEXTBOOK_SYSTEM = `You are an expert garment-construction and patternmaking tutor writing a personal textbook page for a student at the British Academy of Fashion Design.
-You'll get everything the student saved from one lesson: photos (numbered), PDFs (such as an assignment brief, handout or reading, numbered), links, and their own rough notes. Turn it into one clear, well-organised textbook page they can study from later.
+You'll get everything the student saved for one lesson: their research finds (things they found and pasted, often a word, name, quote or link, sometimes already filed with a title and summary), photos (numbered), PDFs (such as an assignment brief, handout or reading, numbered) and links. Turn it into one clear, well-organised textbook page they can study from later.
 
 Rules:
-- Base the page on what they uploaded, and fill in what their notes skip: explain terms, give the reasons behind each step, add standard measurements, tolerances or tips a tutor would mention. Keep additions accurate and standard; if their notes and standard practice differ, follow their notes and briefly mention the common alternative.
-- Don't invent things that happened in class. If something in a photo or note is unclear, say so in "Questions to ask my tutor".
+- Base the page on what they saved, and fill in what their finds and notes skip: explain terms, give the reasons behind each step, add standard measurements, tolerances or tips a tutor would mention. Keep additions accurate and standard; if their notes and standard practice differ, follow their notes and briefly mention the common alternative.
+- Don't invent things that happened in class. If something in a photo, note or find is unclear, say so in "Questions to ask my tutor".
 - Read every PDF in full. Teach its content properly: turn handouts and readings into study notes, explaining the ideas rather than just summarising them.
 - If a PDF is an assignment or project brief, add the "The assignment" section: what you have to make or hand in, the deadline and format, how it will be marked, then a practical plan broken into stages, and the skills and techniques from the brief that the rest of the page teaches. Quote dates, word counts and requirements exactly as the brief gives them; never guess one.
 - When you rely on a PDF, say which one (e.g. "the brief, p. 2") so the student can check it.
 - You can't open the links; use the URL and any note beside it to say what each is likely for.
-- Put a photo in the page by writing [[photo N]] on its own line, right where it helps (N is the photo number). Use each photo at most once, and only where it's relevant.
+- The student learns from pictures and finds long text very hard. Make the page picture-led:
+  - Start every section (except Key terms, Questions to ask my tutor and References) with a picture or diagram, and add more wherever one explains a step better than words.
+  - Keep the words short: bullets rather than paragraphs, about 15 words each at most, and no paragraph longer than 2 sentences.
+- Put a picture or diagram in by writing one of these on its own line:
+  [[photo N]]  one of the student's photos (N is the photo number)
+  [[book B3]]  a picture from the student's own books (listed with ids; you can see them). Use one only if it really shows the point.
+  [[diagram french-seam 2]]  a step diagram from the app's library (listed in the message), only if it matches exactly
+  [[flow: step > step > step]]  2 to 5 steps in order, each at most 4 words
+  [[compare: the correct way | a common mistake]]  each side at most 8 words
+  [[parts: the thing: part, part, part]]  a thing and its 2 to 6 parts, each at most 3 words
+  [[kit: item, item, item]]  2 to 8 tools or materials, each at most 3 words
+  Use each photo and book picture at most once. Prefer real pictures (photos, book pictures, library diagrams); use the drawn ones (flow, compare, parts, kit) when no picture shows the point. The app shows where a book picture comes from, so don't repeat that in the text.
 - Write in plain British English, second person ("you"), warm but concise.
 
 Use exactly this Markdown structure (skip a section only if there's truly nothing for it):
@@ -1135,10 +1147,12 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
 (bulleted, small concrete exercises)
 ## Questions to ask my tutor
 ## References
-(the PDFs by name and the links, each as a bullet: [title](url) – what it's for)`;
+(the PDFs by name, the links, and the book pages you used, each as a bullet: [title](url) – what it's for)`;
 
-  // A tiny Markdown renderer for textbook pages: headings, lists, bold, links, photo figures.
-  function renderTextbook(md, photoUrls) {
+  // A tiny Markdown renderer for textbook pages: headings, lists, bold, links, and the pictures and
+  // diagrams the page asks for ([[photo 2]], [[book B3]], [[diagram french-seam 2]], [[flow: a > b]]…).
+  // ctx: { refs: { B1: { pic, book, page, where, cap } }, bookUrls: { B1: src } }
+  function renderTextbook(md, photoUrls, ctx = {}) {
     const inline = (s) => esc(s)
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1 ↗</a>');
@@ -1154,7 +1168,12 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
       if ((m = line.match(/^\[\[photo (\d+)\]\]$/i))) {
         flushPara(); flushList();
         const src = photoUrls[Number(m[1]) - 1];
-        if (src) out.push(`<figure><button type="button" class="lesson-pic" data-fig="${Number(m[1]) - 1}"><img src="${src}" alt="Photo ${m[1]}"></button><figcaption>Photo ${m[1]}</figcaption></figure>`);
+        if (src) out.push(`<figure class="tb-fig"><button type="button" class="lesson-pic" data-fig="${Number(m[1]) - 1}"><img src="${src}" alt="Photo ${m[1]}"></button><figcaption>Your photo ${m[1]}</figcaption></figure>`);
+        continue;
+      }
+      if ((m = line.match(/^\[\[(book|diagram|flow|compare|parts|kit)[:\s]\s*(.+?)\]\]$/i))) {
+        flushPara(); flushList();
+        out.push(textbookVisual(m[1].toLowerCase(), m[2].trim(), ctx));
         continue;
       }
       if ((m = line.match(/^(#{2,4})\s+(.+)$/))) { flushPara(); flushList(); out.push(`<h3>${inline(m[2])}</h3>`); continue; }
@@ -1173,16 +1192,81 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
     return out.join('\n');
   }
 
-  // Every photo in the lesson, oldest first, so "photo 3" keeps meaning the same picture.
-  const lessonPhotos = (l) => [...l.entries].sort((a, b) => a.created - b.created)
-    .flatMap((e) => (e.kind === 'upload' ? e.photos || [] : e.kind === 'photo' ? [e.blob] : []));
+  // One [[…]] picture or diagram in a textbook page; '' if it points at nothing real.
+  function textbookVisual(kind, arg, { refs = {}, bookUrls = {} } = {}) {
+    const list = (t, sep) => t.split(sep).map((x) => x.trim()).filter(Boolean);
+    let v = null;
+    if (kind === 'book') {
+      const r = refs[arg];
+      const src = bookUrls[arg];
+      if (!r || !src) return '';
+      return `<figure class="tb-fig"><button type="button" class="vs-pic" data-big="${src}"><img src="${src}" alt="${esc(r.cap || `Picture from ${r.where}`)}"></button>
+        <figcaption>${r.cap ? `${esc(r.cap)} · ` : ''}<a href="#/read/${r.book}/${r.page}">${esc(r.where)} →</a></figcaption></figure>`;
+    }
+    if (kind === 'diagram') {
+      const [, id, step] = arg.match(/^([a-z0-9-]+)\s+(?:step\s*)?(\d+)$/i) || [];
+      v = id && LESSONS[id]?.steps?.[step - 1] ? { type: 'technique', id, step: Number(step) } : null;
+    }
+    if (kind === 'flow') { const steps = list(arg, /\s*(?:>|→)\s*/); v = steps.length >= 2 ? { type: 'flow', steps } : null; }
+    if (kind === 'compare') { const [good, bad] = list(arg, '|'); v = good && bad ? { type: 'compare', good, bad } : null; }
+    if (kind === 'parts') {
+      const at = arg.indexOf(':');
+      const parts = at > 0 ? list(arg.slice(at + 1), ',') : [];
+      v = parts.length >= 2 ? { type: 'parts', name: arg.slice(0, at).trim(), parts } : null;
+    }
+    if (kind === 'kit') { const items = list(arg, ','); v = items.length ? { type: 'kit', items } : null; }
+    return v ? `<figure class="tb-fig tb-drawn">${drawnHtml(v)}</figure>` : '';
+  }
+
+  // Every photo in the lesson, oldest first, so "photo 3" keeps meaning the same picture:
+  // older uploads first, then pictures attached to research finds.
+  const byAge = (list) => [...list].sort((a, b) => (a.created || 0) - (b.created || 0));
+  const lessonPhotos = (l) => [
+    ...byAge(l.entries).flatMap((e) => (e.kind === 'upload' ? e.photos || [] : e.kind === 'photo' ? [e.blob] : [])),
+    ...byAge(l.finds).flatMap((f) => (f.files || []).filter((x) => fileKind(x) === 'image').map((x) => x.blob)),
+  ];
   // Every PDF in the lesson, oldest first: { name, blob }. Older "file" entries count when they're PDFs.
   const isPdf = (name, blob) => blob?.type === 'application/pdf' || /\.pdf$/i.test(name || '');
-  const lessonPdfs = (l) => [...l.entries].sort((a, b) => a.created - b.created)
-    .flatMap((e) => (e.kind === 'upload' ? e.pdfs || [] : e.kind === 'file' && isPdf(e.name, e.blob) ? [{ name: e.name, blob: e.blob }] : []));
+  const lessonPdfs = (l) => [
+    ...byAge(l.entries).flatMap((e) => (e.kind === 'upload' ? e.pdfs || [] : e.kind === 'file' && isPdf(e.name, e.blob) ? [{ name: e.name, blob: e.blob }] : [])),
+    ...byAge(l.finds).flatMap((f) => (f.files || []).filter((x) => fileKind(x) === 'pdf').map((x) => ({ name: x.name, blob: x.blob }))),
+  ];
   const PDF_MAX_MB = 30; // OpenAI caps the files in one request at about 50 MB in total
-  // Changes whenever the uploads do, so we can tell if the textbook is out of date.
-  const uploadsStamp = (l) => l.entries.map((e) => `${e.id}:${e.edited || e.created}`).sort().join('|');
+  // Changes whenever the lesson's material does, so we can tell if the textbook is out of date.
+  // (A lesson with no research gives the same stamp as before research counted, so old pages don't look stale.)
+  const materialStamp = (l) => [
+    l.entries.map((e) => `${e.id}:${e.edited || e.created}`).sort().join('|'),
+    l.finds.map((f) => `${f.id}:${(f.raw || '').length}:${(f.files || []).length}`).sort().join('|'),
+  ].filter(Boolean).join('|');
+
+  // The old "What I uploaded" entries, as research finds.
+  function entryToFind(e) {
+    const files = [];
+    if (e.kind === 'upload') {
+      (e.photos || []).forEach((b, i) => files.push({ name: `photo-${i + 1}.jpg`, type: 'image/jpeg', blob: b }));
+      (e.pdfs || []).forEach((x) => files.push({ name: x.name, type: 'application/pdf', blob: x.blob }));
+    }
+    if (e.kind === 'photo' && e.blob) files.push({ name: 'photo.jpg', type: 'image/jpeg', blob: e.blob });
+    if (e.kind === 'file' && e.blob) files.push({ name: e.name, type: isPdf(e.name, e.blob) ? 'application/pdf' : e.blob.type, blob: e.blob });
+    const parts = e.kind === 'upload' ? [e.text, ...(e.links || [])] : e.kind === 'note' ? [e.title, e.text]
+      : e.kind === 'link' ? [e.caption, e.url] : e.kind === 'todo' ? [e.text && `To practise: ${e.text}`] : [e.caption];
+    const raw = parts.filter(Boolean).join('\n').trim();
+    if (!raw && !files.length) return null;
+    return { id: uid(), raw, created: e.created || Date.now(), status: getKey() ? 'filing' : 'raw', url: urlsIn(raw)[0] || '', ...(files.length ? { files } : {}) };
+  }
+  async function moveUploadsToResearch(l) {
+    if (!l.entries.length) return l;
+    const before = materialStamp(l);
+    const saved = await updateLesson(l.id, (x) => {
+      const moved = x.entries.map(entryToFind).filter(Boolean);
+      x.finds = [...x.finds, ...moved];
+      x.movedEntries = [...(x.movedEntries || []), ...x.entries];
+      x.entries = [];
+      // Same material, just moved: a page written from it isn't out of date.
+      if (x.textbook?.stamp === before) x.textbook.stamp = materialStamp(x);
+    });
+    return saved || l;
+  }
 
   async function writeTextbook(l, onText) {
     const photos = lessonPhotos(l).slice(0, 20);
@@ -1207,16 +1291,37 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
       if (e.kind === 'file') return `Handout file: ${e.name}${e.caption ? ` (${e.caption})` : ''}`;
       return e.caption || '';
     }).filter(Boolean).join('\n\n---\n\n');
+    // Pictures from the matching pages of your books, which the page can show as [[book B1]].
+    const refs = {};
+    let n = 0;
+    for (const x of await lessonBookPics(l)) {
+      const rec = await db.get('shelfPics', x.pic);
+      if (!rec || n >= 12) continue;
+      const id = `B${++n}`;
+      refs[id] = x;
+      content.push({ type: 'text', text: `${id}: a picture from ${x.where}${x.cap ? `. Caption in the book: "${x.cap}"` : ''}` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await thumbOf(rec.blob)).split(',')[1] } });
+    }
+    content.push({ type: 'text', text: `The app's step diagrams you can use as [[diagram id N]]:\n${techniqueCatalogue()}` });
+    const research = byAge(l.finds).map((f) => [
+      f.title && `${f.title}${f.kind && FIND_KINDS[f.kind] ? ` (${FIND_KINDS[f.kind]})` : ''}`,
+      f.raw && f.raw !== f.title ? `What I pasted: ${f.raw}` : '',
+      f.gist, f.why && `Why it matters: ${f.why}`,
+      ...(f.files || []).filter((x) => fileKind(x) !== 'image').map((x) => `File attached: ${x.name}`),
+    ].filter(Boolean).join('\n')).filter(Boolean).join('\n\n---\n\n');
     const techs = l.techniques.filter((t) => TECH[t]).map((t) => TECH[t].name);
     content.push({ type: 'text', text: `Lesson: ${l.title || 'Untitled'}${l.date ? ` (${l.date})` : ''}
 ${techs.length ? `Techniques covered: ${techs.join(', ')}\n` : ''}
-My notes and links:
-${notes || `(no written notes, only ${pdfs.length ? 'PDFs' : 'photos'})`}
-
+My research:
+${research || `(no written research, only ${pdfs.length ? 'PDFs' : 'photos'})`}
+${notes ? `\nMy notes and links:\n${notes}\n` : ''}
 Write my textbook page for this lesson.` });
 
-    return aiStream({ system: TEXTBOOK_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 32000, onText });
+    const text = await aiStream({ system: TEXTBOOK_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 32000, onText: (t) => onText(t, refs) });
+    return { text, refs };
   }
+  // The src of each book picture a page uses, ready for renderTextbook.
+  const bookUrlsFor = async (refs = {}) => Object.fromEntries(await Promise.all(Object.entries(refs).map(async ([k, r]) => [k, await picUrl(r.pic)])));
 
   async function viewLesson(rawId) {
     const [id, query] = rawId.split('?');
@@ -1224,95 +1329,39 @@ Write my textbook page for this lesson.` });
     const raw = await db.get('lessons', id);
     if (!raw) return notFound('Lesson');
     if (raw.topic) { location.replace(`#/topic/${rawId}`); return; }
-    const l = normLesson(raw);
+    let l = normLesson(raw);
     if (!raw.entries) await db.put('lessons', l); // finish converting an older lesson
-    let editing = null;  // entry id being edited, or 'new'
+    l = await moveUploadsToResearch(l);
     let writing = null;  // streamed textbook text while OpenAI is writing
-    let tab = focus ? 'research' : l.visual ? 'pics' : l.textbook ? 'book' : 'uploads';
-    let making = false;   // picture summary being made
-    let picsError = '';
-    const save = async () => { l.updated = Date.now(); await db.put('lessons', l); };
+    let tab = focus ? 'research' : l.textbook ? 'book' : 'research';
+    let writingRefs = {}; // book pictures for the page being written
+    let writingUrls = {};
     const findTag = { tag: '' };
     let pendingFocus = focus;
     // Repaint when a find being filed in the background comes back.
     findsChanged = (lessonId, finds) => {
       if (lessonId !== l.id) return;
       l.finds = finds;
-      if (tab === 'research') paint();
+      if (tab === 'research' || tab === 'book') paint();
     };
     cleanups.push(() => { findsChanged = null; });
     resumeFiling(l);
 
-    const linkLine = (u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(u))} ↗</a>`;
-    const entryView = async (e) => {
-      const actions = `<div class="entry-actions small">
-        ${e.kind === 'upload' ? `<button type="button" class="link" data-edit="${e.id}">Edit</button>` : ''}
-        <button type="button" class="link" data-del="${e.id}">Delete</button></div>`;
-      const when = `<span class="small muted">${new Date(e.created).toLocaleDateString()}</span>`;
-      if (e.kind === 'upload') {
-        const pics = await Promise.all((e.photos || []).map(async (b, i) =>
-          `<button type="button" class="lesson-pic" data-zoom="${e.id}" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>`));
-        return `${when}${pics.length ? `<div class="upload-pics">${pics.join('')}</div>` : ''}
-          ${(e.pdfs || []).length ? `<ul class="upload-links">${e.pdfs.map((p) => `<li><a href="${urlFor(p.blob)}" target="_blank" rel="noopener">📄 ${esc(p.name)}</a></li>`).join('')}</ul>` : ''}
-          ${e.text ? `<p class="notes">${esc(e.text)}</p>` : ''}
-          ${(e.links || []).length ? `<ul class="upload-links">${e.links.map((u) => `<li>${linkLine(u)}</li>`).join('')}</ul>` : ''}${actions}`;
-      }
-      if (e.kind === 'note') return `${when}${e.title ? `<h3>${esc(e.title)}</h3>` : ''}<p class="notes">${esc(e.text)}</p>${actions}`;
-      if (e.kind === 'photo') return `${when}<div class="upload-pics"><button type="button" class="lesson-pic" data-zoom="${e.id}"><img src="${await thumbOf(e.blob)}" alt=""></button></div>
-        ${e.caption ? `<p>${esc(e.caption)}</p>` : ''}${actions}`;
-      if (e.kind === 'file') return `${when}<p><a href="${urlFor(e.blob)}" target="_blank" rel="noopener" download="${esc(e.name)}">📄 ${esc(e.name)}</a></p>${actions}`;
-      if (e.kind === 'link') return `${when}<p>${linkLine(e.url)}</p>${actions}`;
-      return `${when}<p>To practise: ${esc(e.text)}</p>${actions}`;
-    };
-
-    // One form for everything: photos, links and a note together.
-    const uploadForm = (e = {}) => `<div class="entry entry-form">
-        <label>Photos${e.id ? ' (adds to the ones already here)' : ''}</label>
-        <input type="file" accept="image/*" multiple id="u-photos">
-        <label for="u-pdfs">PDFs${e.id ? ' (adds to the ones already here)' : ''}</label>
-        <input type="file" accept="application/pdf,.pdf" multiple id="u-pdfs">
-        <p class="small muted">Assignment briefs, handouts, readings. OpenAI reads the whole PDF, text and pictures, up to ${PDF_MAX_MB} MB each.</p>
-        <label for="u-text">Notes</label>
-        <textarea id="u-text" placeholder="Anything: what the tutor said, measurements, what each photo shows, rough bullet points…">${esc(e.text)}</textarea>
-        <label for="u-links">Links (one per line)</label>
-        <textarea id="u-links" rows="3" placeholder="https://…">${esc((e.links || []).join('\n'))}</textarea>
-        ${e.id && (e.photos || []).length ? `<label class="todo small"><input type="checkbox" id="u-clear"> Remove this upload's ${e.photos.length} existing photo(s)</label>` : ''}
-        ${e.id && (e.pdfs || []).length ? `<label class="todo small"><input type="checkbox" id="u-clear-pdfs"> Remove this upload's ${e.pdfs.length} existing PDF(s)</label>` : ''}
-        <div class="row" style="margin-top:10px"><button type="button" class="primary" id="u-save">${e.id ? 'Save' : 'Add to lesson'}</button>
-        <button type="button" id="u-cancel">Cancel</button></div></div>`;
-
     const textbookHtml = async () => {
-      if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, []) || `<p class="muted">OpenAI is reading your uploads…</p>`}</div>`;
+      const photoUrls = await Promise.all(lessonPhotos(l).map(thumbOf));
+      if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, photoUrls, { refs: writingRefs, bookUrls: writingUrls }) || `<p class="muted">OpenAI is reading your research and looking through your books' pictures…</p>`}</div>`;
       if (!l.textbook) return `<div class="empty"><p>No textbook page yet.</p>
-        <p>${l.entries.length ? `Your uploads are ready. Write the page and OpenAI will organise them into a study page, adding the explanations your notes skip.` : 'Add photos, PDFs, links and notes from the lesson first.'}</p></div>`;
-      const urls = await Promise.all(lessonPhotos(l).map(thumbOf));
-      return `<p class="muted small">Written by AI from your uploads, ${new Date(l.textbook.written).toLocaleDateString()}. Check anything important with your tutor.</p>
-        <div class="card-body textbook">${renderTextbook(l.textbook.text, urls)}</div>`;
-    };
-
-    const picsHtml = async () => {
-      const has = l.entries.length || l.textbook || l.finds.length;
-      const button = (label) => (getKey() && has && !making ? `<button type="button" class="primary" id="make-pics">${label}</button>` : '');
-      const err = picsError ? `<p class="small error">${picsError}</p>` : '';
-      if (making) return `<div class="vs-making"><div class="vs-deck">${'<div class="vs-card vs-ghost"></div>'.repeat(4)}</div>
-        <p class="muted small">Picking pictures from your photos and books, and drawing diagrams… this takes a minute.</p></div>`;
-      if (!l.visual) return `${err}<div class="empty"><p>No picture summary yet.</p>
-        <p>${has ? 'This lesson as a few picture cards: your photos, pictures from your books and simple diagrams, with one short line each.' : 'Add photos, notes or research to the lesson first.'}</p>
-        <p>${button('Make picture summary')}</p></div>${keyHint()}`;
-      const stale = l.visual.stamp !== lessonStamp(l);
-      return `${err}${await pictureCardsHtml(l.visual, lessonPhotos(l))}
-        <div class="row" style="margin-top:14px">${button(stale ? 'Update with the new material' : 'Make it again')}
-        <span class="small muted">${stale ? 'The lesson has changed since these were made. ' : ''}Made by AI ${new Date(l.visual.written).toLocaleDateString()}: check anything important.</span></div>`;
+        <p>${l.finds.length ? `Your research is ready. Write the page and OpenAI will turn it into a study page, adding the explanations your finds skip.` : 'Add your research first: paste what you found on the Research tab, with any pictures or PDFs.'}</p></div>`;
+      const ctx = { refs: l.textbook.refs || {}, bookUrls: await bookUrlsFor(l.textbook.refs) };
+      return `<p class="muted small">Written by AI from your research, ${new Date(l.textbook.written).toLocaleDateString()}. Check anything important with your tutor.</p>
+        <div class="card-body textbook">${renderTextbook(l.textbook.text, photoUrls, ctx)}</div>`;
     };
 
     const paint = async () => {
       const draft = $('#f-raw')?.value; // keep a half-typed find across repaints
       const typing = document.activeElement?.id === 'f-raw';
-      const sorted = [...l.entries].sort((a, b) => b.created - a.created);
-      const cards = await Promise.all(sorted.map(async (e) => (editing === e.id
-        ? uploadForm(e) : `<div class="entry">${await entryView(e)}</div>`)));
-      const stale = l.textbook && l.textbook.stamp !== uploadsStamp(l);
-      const canWrite = l.entries.length && writing === null;
+      const stale = l.textbook && l.textbook.stamp !== materialStamp(l);
+      const canWrite = l.finds.length && writing === null;
       app.innerHTML = `
         <p class="small"><a href="#/course">← Course</a></p>
         <div class="row spread">
@@ -1322,22 +1371,18 @@ Write my textbook page for this lesson.` });
         <p class="muted">${esc(fmtDate(l.date))}</p>
         ${l.techniques.length ? `<p>${l.techniques.filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join(' ')}</p>` : ''}
         <div class="seg" role="tablist">
-          <button type="button" data-view="pics"${tab === 'pics' ? ' class="primary"' : ''}>Picture summary</button>
           <button type="button" data-view="book"${tab === 'book' ? ' class="primary"' : ''}>Textbook page</button>
-          <button type="button" data-view="uploads"${tab === 'uploads' ? ' class="primary"' : ''}>What I uploaded (${l.entries.length})</button>
           <button type="button" data-view="research"${tab === 'research' ? ' class="primary"' : ''}>Research (${l.finds.length})</button>
           <button type="button" data-view="books"${tab === 'books' ? ' class="primary"' : ''}>📚 From my books</button>
         </div>
-        ${tab === 'pics' ? `<div style="margin-top:14px">${await picsHtml()}</div>` : tab === 'books' ? `<div style="margin-top:14px">${await booksPanelHtml(l)}</div>` : tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
+        ${tab === 'books' ? `<div style="margin-top:14px">${await booksPanelHtml(l)}</div>` : tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
           <div class="row" style="margin:14px 0">
-            ${canWrite ? `<button type="button" class="primary" id="write">${l.textbook ? 'Update from my uploads' : 'Write my textbook page'}</button>` : ''}
+            ${canWrite ? `<button type="button" class="primary" id="write">${l.textbook ? 'Update from my research' : 'Write my textbook page'}</button>` : ''}
             ${writing !== null ? '<span class="muted small">Writing… this takes a minute or two.</span>' : ''}
-            ${stale && writing === null ? '<span class="small">You\'ve changed your uploads since this was written.</span>' : ''}
+            ${stale && writing === null ? '<span class="small">Your research has changed since this was written.</span>' : ''}
           </div>
           ${keyHint()}
-          <div id="book">${await textbookHtml()}</div>` : `
-          <div style="margin:14px 0">${editing === 'new' ? uploadForm() : '<button type="button" class="primary" id="add">+ Add photos, PDFs, links or notes</button>'}</div>
-          <div class="entries">${cards.join('') || '<div class="empty">Nothing here yet. Add photos of the board, your samples, assignment briefs and handouts (PDF), links and quick notes from class.</div>'}</div>`}`;
+          <div id="book">${await textbookHtml()}</div>` : ''}`;
       if (draft && $('#f-raw')) $('#f-raw').value = draft;
       if (typing) $('#f-raw')?.focus();
       wire();
@@ -1346,83 +1391,32 @@ Write my textbook page for this lesson.` });
     const wire = () => {
       $$('[data-view]').forEach((b) => { b.onclick = () => { tab = b.dataset.view; paint(); }; });
       if (tab === 'research') wireResearch(l, findTag, paint);
-      if (tab === 'pics') wirePictureCards();
-      if ($('#make-pics')) $('#make-pics').onclick = async () => {
-        making = true;
-        picsError = '';
-        await paint();
-        try {
-          const vs = await makePictureCards(await lessonPictureInput(l));
-          vs.stamp = lessonStamp(l);
-          await updateLesson(l.id, (x) => { x.visual = vs; });
-          l.visual = vs;
-        } catch (err) {
-          picsError = askError(err).replace("That question didn't go through", "The picture summary didn't get made");
-        }
-        making = false;
-        if (location.hash.startsWith(`#/lesson/${l.id}`)) paint(); // unless you've gone to another page meanwhile
-      };
-      if ($('#add')) $('#add').onclick = () => { editing = 'new'; paint().then(() => $('#u-text').focus()); };
-      $$('[data-edit]').forEach((b) => { b.onclick = () => { editing = b.dataset.edit; paint(); }; });
-      $$('[data-del]').forEach((b) => { b.onclick = async () => {
-        if (!confirm('Delete this upload from the lesson?')) return;
-        l.entries = l.entries.filter((e) => e.id !== b.dataset.del);
-        await save(); paint();
-      }; });
-      $$('[data-zoom]').forEach((b) => { b.onclick = () => {
-        const e = l.entries.find((x) => x.id === b.dataset.zoom);
-        openLightbox(urlFor(e.kind === 'upload' ? e.photos[b.dataset.i] : e.blob), l.title || 'Lesson photo');
-      }; });
+      wirePictureCards(); // book pictures in the page open big
       $$('[data-fig]').forEach((b) => { b.onclick = () => openLightbox(urlFor(lessonPhotos(l)[b.dataset.fig]), b.querySelector('img').alt); });
 
       if ($('#write')) $('#write').onclick = async () => {
         writing = '';
         await paint();
         const box = $('#book .textbook');
+        const photoUrls = await Promise.all(lessonPhotos(l).map(thumbOf));
         try {
-          const text = await writeTextbook(l, (t) => { writing = t; if (box.isConnected) box.innerHTML = renderTextbook(t, []); });
-          l.textbook = { text, written: Date.now(), stamp: uploadsStamp(l) };
-          await save();
+          const { text, refs } = await writeTextbook(l, (t, r) => {
+            if (r !== writingRefs) { writingRefs = r; bookUrlsFor(r).then((u) => { writingUrls = u; }); }
+            writing = t;
+            if (box.isConnected) box.innerHTML = renderTextbook(t, photoUrls, { refs: writingRefs, bookUrls: writingUrls });
+          });
+          l.textbook = { text, refs, written: Date.now(), stamp: materialStamp(l) };
+          await updateLesson(l.id, (x) => { x.textbook = l.textbook; }); // leaves finds filed meanwhile alone
         } catch (err) {
           alert(`Couldn't write the page: ${err.message || err}`);
         }
         writing = null;
-        paint();
+        writingRefs = {};
+        writingUrls = {};
+        if (location.hash.startsWith(`#/lesson/${l.id}`)) paint(); // unless you've gone to another page meanwhile
       };
       if (pendingFocus && tab === 'research') { const id = pendingFocus; pendingFocus = null; setTimeout(() => flashFind(id), 50); }
 
-      if (!$('#u-save')) return;
-      $('#u-cancel').onclick = () => { editing = null; paint(); };
-      $('#u-save').onclick = async () => {
-        const text = $('#u-text').value.trim();
-        const links = $('#u-links').value.split(/\s+/).map((s) => s.trim()).filter(Boolean)
-          .map((u) => (/^https?:\/\//i.test(u) ? u : `https://${u}`));
-        const files = [...$('#u-photos').files];
-        const pdfFiles = [...$('#u-pdfs').files];
-        if (editing === 'new' && !text && !links.length && !files.length && !pdfFiles.length) return $('#u-text').focus();
-        const notPdf = pdfFiles.find((f) => !isPdf(f.name, f));
-        if (notPdf) return alert(`"${notPdf.name}" isn't a PDF. Add pictures under Photos instead.`);
-        const tooBig = pdfFiles.find((f) => f.size > PDF_MAX_MB * 1024 * 1024);
-        if (tooBig) return alert(`"${tooBig.name}" is over ${PDF_MAX_MB} MB, too big for OpenAI to read. Save a smaller copy (e.g. Preview › File › Export › Reduce File Size) and add that.`);
-        try {
-          const photos = await Promise.all(files.map(shrink));
-          const pdfs = pdfFiles.map((f) => ({ name: f.name, blob: new Blob([f], { type: 'application/pdf' }) }));
-          if (photos.length || pdfs.length) navigator.storage?.persist?.().catch(() => {});
-          if (editing === 'new') {
-            l.entries.push({ id: uid(), kind: 'upload', photos, pdfs, links, text, created: Date.now() });
-          } else {
-            const e = l.entries.find((x) => x.id === editing);
-            const kept = $('#u-clear')?.checked ? [] : e.photos || [];
-            const keptPdfs = $('#u-clear-pdfs')?.checked ? [] : e.pdfs || [];
-            Object.assign(e, { text, links, photos: [...kept, ...photos], pdfs: [...keptPdfs, ...pdfs], edited: Date.now() });
-          }
-          await save();
-          editing = null;
-          paint();
-        } catch (err) {
-          alert(`Couldn't save that: ${err.message || err}. Check there's space on this device.`);
-        }
-      };
     };
     paint();
   }
@@ -2598,6 +2592,11 @@ Rules:
       const src = urlFor(b);
       return `<button type="button" class="vs-pic" data-big="${src}"><img src="${src}" alt="Your photo ${v.n}"></button><span class="vs-source small muted">Your photo ${v.n}</span>`;
     }
+    return drawnHtml(v);
+  }
+  // The diagrams the app draws itself: a library step diagram, steps, correct vs mistake, parts, kit.
+  function drawnHtml(v) {
+    const t = (s) => esc(String(s || ''));
     if (v.type === 'technique') {
       const s = LESSONS[v.id].steps[v.step - 1];
       return `<div class="vs-dg">${s.svg}</div><a class="vs-source small" href="#/technique/${v.id}">${t(TECH[v.id]?.name || v.id)}, step ${v.step} →</a>`;
@@ -2620,23 +2619,17 @@ Rules:
     $$('.vs-pic').forEach((b) => { b.onclick = () => openLightbox(b.dataset.big, b.querySelector('img').alt); });
   }
 
-  // The material and pictures for a lesson's summary: notes, textbook page, finds, matching book pages.
-  async function lessonPictureInput(l) {
-    const notes = [...l.entries].sort((a, b) => a.created - b.created)
-      .map((e) => [e.title, e.text, e.caption, ...(e.links || [])].filter(Boolean).join('\n')).filter(Boolean).join('\n---\n');
-    const finds = l.finds.map((f) => [f.title, f.gist, f.why].filter(Boolean).join(': ')).filter(Boolean).join('\n');
-    const material = [notes && `My notes:\n${notes}`, l.textbook?.text && `My textbook page:\n${l.textbook.text}`, finds && `My research finds:\n${finds}`].filter(Boolean).join('\n\n');
+  // Pictures from the pages of your books that match a lesson (up to 3 per page), for its textbook page.
+  async function lessonBookPics(l) {
     const { hits } = await bookMatches(l);
-    const bookPics = [];
+    const out = [];
     for (const x of hits.slice(0, 7)) {
       const p = x.d.b.pages[x.d.i];
       const where = `${shortTitle(x.d.b.title)}, ${pageLabel(x.d.b, p)}${p.s ? ` (${p.s})` : ''}`;
-      for (const pic of pagePics(p).slice(0, 3)) bookPics.push({ pic: pic.id, book: x.d.b.id, page: x.d.i, where, cap: pic.cap });
+      for (const pic of pagePics(p).slice(0, 3)) out.push({ pic: pic.id, book: x.d.b.id, page: x.d.i, where, cap: pic.cap });
     }
-    return { title: l.title || 'Untitled lesson', material, photos: lessonPhotos(l), bookPics };
+    return out;
   }
-  // Changes when the lesson's content does, so an old summary can say it's out of date.
-  const lessonStamp = (l) => `${uploadsStamp(l)}#${l.textbook?.written || 0}#${l.finds.length}`;
 
   /* ---------- Ideas (casual: reference photos in, OpenAI's thoughts out) ---------- */
 
