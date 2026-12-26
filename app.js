@@ -1113,20 +1113,19 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   /* A lesson folder works like this:
    *   1. You add uploads from class (college slides, briefs, handouts, photos, notes): each one is any mix
    *      of photos, PDFs, links and a note ({ kind: 'upload', photos, pdfs: [{ name, blob }], links, text }).
-   *      PDFs are sent to OpenAI whole. (Your own research lives in research topics instead; a lesson's
-   *      older research finds, if it has any, still count.)
+   *      PDFs are sent to OpenAI whole. (Research finds stay on the lesson's Research tab.)
    *   2. OpenAI turns it into the lesson's textbook page (l.textbook), filling in the explanations your
-   *      finds skip. The page is picture-led: your pictures, pictures from your books (l.textbook.refs),
+   *      notes skip. The page is picture-led: your pictures, pictures from your books (l.textbook.refs),
    *      the app's step diagrams and simple drawn diagrams sit right in it, with short text around them.
    * For one day (24 Dec 2026) the app moved lesson uploads into research finds, keeping the originals in
    * l.movedEntries. Opening a lesson now puts them back (restoreUploads). */
 
   const TEXTBOOK_SYSTEM = `You are an expert garment-construction and patternmaking tutor writing a personal textbook page for a student at the British Academy of Fashion Design.
-You'll get everything the student saved from one lesson: photos (numbered), PDFs (college slides, an assignment brief, handouts or readings, numbered), links and their own rough notes, and sometimes research finds. Turn it into one clear, well-organised textbook page they can study from later.
+You'll get everything the student saved from one lesson: photos (numbered), PDFs (college slides, an assignment brief, handouts or readings, numbered), links and their own rough notes. Turn it into one clear, well-organised textbook page they can study from later.
 
 Rules:
 - Base the page on what they uploaded, and fill in what their slides and notes skip: explain terms, give the reasons behind each step, add standard measurements, tolerances or tips a tutor would mention. Keep additions accurate and standard; if their notes and standard practice differ, follow their notes and briefly mention the common alternative.
-- Don't invent things that happened in class. If something in a photo, note or find is unclear, say so in "Questions to ask my tutor".
+- Don't invent things that happened in class. If something in a photo or note is unclear, say so in "Questions to ask my tutor".
 - Read every PDF in full. Teach its content properly: turn handouts and readings into study notes, explaining the ideas rather than just summarising them.
 - If a PDF is an assignment or project brief, add the "The assignment" section: what you have to make or hand in, the deadline and format, how it will be marked, then a practical plan broken into stages, and the skills and techniques from the brief that the rest of the page teaches. Quote dates, word counts and requirements exactly as the brief gives them; never guess one.
 - When you rely on a PDF, say which one (e.g. "the brief, p. 2") so the student can check it.
@@ -1231,26 +1230,17 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
     return v ? `<figure class="tb-fig tb-drawn">${drawnHtml(v)}</figure>` : '';
   }
 
-  // Every photo in the lesson, oldest first, so "photo 3" keeps meaning the same picture:
-  // older uploads first, then pictures attached to research finds.
+  // Every photo in the lesson, oldest first, so "photo 3" keeps meaning the same picture.
   const byAge = (list) => [...list].sort((a, b) => (a.created || 0) - (b.created || 0));
-  const lessonPhotos = (l) => [
-    ...byAge(l.entries).flatMap((e) => (e.kind === 'upload' ? e.photos || [] : e.kind === 'photo' ? [e.blob] : [])),
-    ...byAge(l.finds).flatMap((f) => (f.files || []).filter((x) => fileKind(x) === 'image').map((x) => x.blob)),
-  ];
+  const lessonPhotos = (l) => byAge(l.entries)
+    .flatMap((e) => (e.kind === 'upload' ? e.photos || [] : e.kind === 'photo' ? [e.blob] : []));
   // Every PDF in the lesson, oldest first: { name, blob }. Older "file" entries count when they're PDFs.
   const isPdf = (name, blob) => blob?.type === 'application/pdf' || /\.pdf$/i.test(name || '');
-  const lessonPdfs = (l) => [
-    ...byAge(l.entries).flatMap((e) => (e.kind === 'upload' ? e.pdfs || [] : e.kind === 'file' && isPdf(e.name, e.blob) ? [{ name: e.name, blob: e.blob }] : [])),
-    ...byAge(l.finds).flatMap((f) => (f.files || []).filter((x) => fileKind(x) === 'pdf').map((x) => ({ name: x.name, blob: x.blob }))),
-  ];
+  const lessonPdfs = (l) => byAge(l.entries)
+    .flatMap((e) => (e.kind === 'upload' ? e.pdfs || [] : e.kind === 'file' && isPdf(e.name, e.blob) ? [{ name: e.name, blob: e.blob }] : []));
   const PDF_MAX_MB = 30; // OpenAI caps the files in one request at about 50 MB in total
-  // Changes whenever the lesson's material does, so we can tell if the textbook is out of date.
-  // (A lesson with no research gives the same stamp as before research counted, so old pages don't look stale.)
-  const materialStamp = (l) => [
-    l.entries.map((e) => `${e.id}:${e.edited || e.created}`).sort().join('|'),
-    l.finds.map((f) => `${f.id}:${(f.raw || '').length}:${(f.files || []).length}`).sort().join('|'),
-  ].filter(Boolean).join('|');
+  // Changes whenever the uploads do, so we can tell if the textbook is out of date.
+  const materialStamp = (l) => l.entries.map((e) => `${e.id}:${e.edited || e.created}`).sort().join('|');
 
   // What an upload became as a research find, during the day uploads were moved (see restoreUploads).
   function entryToFind(e) {
@@ -1321,18 +1311,12 @@ Use exactly this Markdown structure (skip a section only if there's truly nothin
       content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await thumbOf(rec.blob)).split(',')[1] } });
     }
     content.push({ type: 'text', text: `The app's step diagrams you can use as [[diagram id N]]:\n${techniqueCatalogue()}` });
-    const research = byAge(l.finds).map((f) => [
-      f.title && `${f.title}${f.kind && FIND_KINDS[f.kind] ? ` (${FIND_KINDS[f.kind]})` : ''}`,
-      f.raw && f.raw !== f.title ? `What I pasted: ${f.raw}` : '',
-      f.gist, f.why && `Why it matters: ${f.why}`,
-      ...(f.files || []).filter((x) => fileKind(x) !== 'image').map((x) => `File attached: ${x.name}`),
-    ].filter(Boolean).join('\n')).filter(Boolean).join('\n\n---\n\n');
     const techs = l.techniques.filter((t) => TECH[t]).map((t) => TECH[t].name);
     content.push({ type: 'text', text: `Lesson: ${l.title || 'Untitled'}${l.date ? ` (${l.date})` : ''}
 ${techs.length ? `Techniques covered: ${techs.join(', ')}\n` : ''}
 My notes and links:
 ${notes || `(no written notes, only ${pdfs.length ? 'PDFs' : 'photos'})`}
-${research ? `\nMy research finds:\n${research}\n` : ''}
+
 Write my textbook page for this lesson.` });
 
     const text = await aiStream({ system: TEXTBOOK_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 32000, onText: (t) => onText(t, refs) });
@@ -1362,7 +1346,7 @@ Write my textbook page for this lesson.` });
     findsChanged = (lessonId, finds) => {
       if (lessonId !== l.id) return;
       l.finds = finds;
-      if (tab === 'research' || tab === 'book') paint();
+      if (tab === 'research') paint();
     };
     cleanups.push(() => { findsChanged = null; });
     resumeFiling(l);
@@ -1422,7 +1406,7 @@ Write my textbook page for this lesson.` });
       const cards = await Promise.all(sorted.map(async (e) => (editing === e.id
         ? uploadForm(e) : `<div class="entry">${await entryView(e)}</div>`)));
       const stale = l.textbook && l.textbook.stamp !== materialStamp(l);
-      const canWrite = (l.entries.length || l.finds.length) && writing === null;
+      const canWrite = l.entries.length && writing === null;
       app.innerHTML = `
         <p class="small"><a href="#/course">← Course</a></p>
         <div class="row spread">
@@ -1434,7 +1418,7 @@ Write my textbook page for this lesson.` });
         <div class="seg" role="tablist">
           <button type="button" data-view="book"${tab === 'book' ? ' class="primary"' : ''}>Textbook page</button>
           <button type="button" data-view="uploads"${tab === 'uploads' ? ' class="primary"' : ''}>What I uploaded (${l.entries.length})</button>
-          ${l.finds.length || tab === 'research' ? `<button type="button" data-view="research"${tab === 'research' ? ' class="primary"' : ''}>Research (${l.finds.length})</button>` : ''}
+          <button type="button" data-view="research"${tab === 'research' ? ' class="primary"' : ''}>Research (${l.finds.length})</button>
           <button type="button" data-view="books"${tab === 'books' ? ' class="primary"' : ''}>📚 From my books</button>
         </div>
         ${tab === 'books' ? `<div style="margin-top:14px">${await booksPanelHtml(l)}</div>` : tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
