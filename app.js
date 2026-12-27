@@ -1364,6 +1364,7 @@ Write my textbook page for this lesson.` });
     };
     cleanups.push(() => { itemsRepaint = null; });
     resumeFiling(l);
+    recheckOld(l);
 
     const linkLine = (u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(u))} ↗</a>`;
     const entryView = async (e) => {
@@ -1844,38 +1845,50 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
    * OpenAI searches the web, YouTube only, from what was uploaded or pasted. Every link is then
    * checked with YouTube itself (oEmbed), so a made-up or deleted video is never kept.
    * Searches run one at a time; the open page repaints through itemsRepaint. */
-  const VIDEOS_SYSTEM = `You find YouTube videos for a fashion design student at the British Academy of Fashion Design. They learn by watching, not reading. You get one thing they saved: college slides, photos, notes or links from a lesson, or something they found while researching.
+  const VIDEOS_SYSTEM = `You find YouTube videos for a fashion design student at the British Academy of Fashion Design. They learn by watching, not reading. You get one thing they saved: college slides, photos, notes or links from a lesson, or something they found while researching, plus what else is in the same lesson or research topic.
 
-1. Work out the main category: the one thing this is about, named specifically (e.g. "Bias binding", "Charles James", "Smocking", "Draping on the stand"), not a broad field like "Sewing" or "Fashion".
-2. Work out the subcategories: the distinct parts, steps, sub-techniques or related ideas the material itself covers (e.g. for bias binding: "Cutting bias strips", "Joining strips", "Binding a curved neckline"). Up to 4. Only ones the material really covers; none is fine for a single small thing. Never add subcategories from your own general knowledge.
-3. Search YouTube for each category separately and pick videos that are specifically about that category: the video itself shows or teaches that exact thing. A general "sewing basics" or "fashion history" video is not about "Bias binding" or "Charles James". Check each video's title and description against its category before you list it.
+1. Read all of it first and work out what it means here, in fashion and garment making. Words have other meanings: "ruffles" here is gathered or flounced fabric trim on a garment, not crisps, a hairstyle or a song; "yoke", "dart", "gusset", "notch", "bias", "toile", "block" all mean something else outside sewing. Write that meaning in one plain sentence ("meaning").
+2. The main category: the one thing this is about, named specifically and in that sense (e.g. "Sewing ruffles", "Bias binding", "Charles James", "Smocking"), not a broad field like "Sewing" or "Fashion".
+3. Subcategories: the distinct parts, steps, kinds or related ideas the material itself covers (e.g. for ruffles: "Gathered ruffles", "Circular flounces", "Attaching a ruffle to a hem"). Up to 4. Only ones the material really covers; none is fine for a single small thing. Never add subcategories from your own general knowledge.
+4. Search YouTube for each category separately. Build each search in the fashion sense, never the bare word: add what the material is about and words like sewing, tutorial, how to sew, pattern, draping, garment, fashion design, couture, runway (e.g. "how to sew gathered ruffles on a skirt", "circular flounce pattern sewing tutorial", not "ruffles").
+5. Keep only videos that are specifically about that category in that sense: the video itself shows or teaches that exact thing for clothes. Read each result's title, channel and description. Drop anything about the other meanings of the word, anything that only shares a word, and general "sewing basics" or "fashion history" videos for a specific thing.
 - Prefer clear, close-up, step-by-step demonstrations for techniques; for designers, collections and history, footage, documentaries and museum talks. English preferred; a non-English demonstration is fine when the hands show it all.
 - Only give videos you actually found in your search results, with their exact YouTube URL. Never make up or guess a link.
 - Skip videos they already have (listed in the message). If the message gives the categories already in use, keep those exact names; add a subcategory only if the material covers one that's missing.
 - Reply with JSON only, no other text:
-{"main":"…","subs":["…"],"videos":[{"url":"https://www.youtube.com/watch?v=…","category":"the main category or one of the subs, exactly as written above","why":"one short line: what they'll see in it"}]}
-Give 2 to 3 videos for the main category and 1 to 2 for each subcategory, best first. Leave a category out of "videos" rather than fill it with a loose match.`;
+{"meaning":"…","main":"…","subs":["…"],"videos":[{"url":"https://www.youtube.com/watch?v=…","category":"the main category or one of the subs, exactly as written above","why":"one short line: what they'll see in it"}]}
+Give 2 to 3 videos for the main category and 1 to 2 for each subcategory, best first. Leave a category out of "videos" rather than fill it with a loose match; fewer good videos beat more weak ones.`;
 
-  // Second look: with the real titles from YouTube, drop any video not specifically about its category.
-  const VIDEO_CHECK_SYSTEM = `You check YouTube videos picked for a fashion design student. Each video was picked for one category (the main topic of something they saved, or one of its subtopics). Keep a video only if its title and channel show it is specifically about that category: it shows or teaches that exact thing. Drop loose matches: a general sewing, fashion or history video for a specific technique or designer, a different technique with a similar name, or something only loosely connected. Reply with JSON only: {"keep":[numbers of the videos to keep]}.`;
+  // Second look: with the real titles from YouTube, drop any video not about its category in this sense.
+  const VIDEO_CHECK_SYSTEM = `You check YouTube videos picked for a fashion design student, against what they saved in their study app. Each video was picked for one category: the main topic of what they saved, or one of its subtopics.
+
+First decide what the material means, in fashion and garment making (e.g. "ruffles" = gathered or flounced fabric trim on clothes). Then, for each video, judge from its title and channel whether it is specifically about its category in that sense: it shows or teaches that exact thing for clothes or textiles.
+Drop it if it:
+- is about another meaning of the word (food, hair, makeup, crafts, music, games, cars, animals…), or only shares a word with the category;
+- is a general sewing, fashion or history video for a specific technique, designer or garment;
+- is a different technique with a similar name, or only loosely connected;
+- can't be told from its title and channel. When in doubt, drop it.
+Reply with JSON only: {"meaning":"one plain sentence","keep":[numbers of the videos to keep]}.`;
+  // Returns the videos to keep, or null if the check itself failed.
   async function checkRelevance(about, cats, list) {
     if (!list.length) return list;
     try {
-      const text = await aiStream({ system: VIDEO_CHECK_SYSTEM, maxTokens: 2000, json: true, messages: [{ role: 'user', content: `What they saved:\n${about.slice(0, 3000)}
-
-Main category: ${cats.main}${cats.subs.length ? `\nSubcategories: ${cats.subs.join('; ')}` : ''}
+      const text = await aiStream({ system: VIDEO_CHECK_SYSTEM, maxTokens: 3000, json: true, messages: [{ role: 'user', content: `What they saved:\n${about.slice(0, 5000)}
+${cats.meaning ? `\nWhat it means here: ${cats.meaning}` : ''}
+Main category: ${cats.main || '(not named yet: judge against what they saved)'}${cats.subs?.length ? `\nSubcategories: ${cats.subs.join('; ')}` : ''}
 
 Videos:
-${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Channel: ${v.author || '?'} | Picked because: ${v.why || '?'}`).join('\n')}` }] });
+${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title: ${v.title} | Channel: ${v.author || '?'}`).join('\n')}` }] });
       const answer = JSON.parse(text).keep;
-      if (!Array.isArray(answer)) return list; // a garbled answer isn't a reason to drop everything
+      if (!Array.isArray(answer)) return null;
       const keep = new Set(answer.map(Number));
       return list.filter((v, i) => keep.has(i + 1));
     } catch (err) {
-      console.error(err); // the check failing shouldn't lose the search
-      return list;
+      console.error(err);
+      return null;
     }
   }
+  const VIDEO_CHECK_V = 2; // items checked with an older, looser check get checked again
 
   // The 11-character id from any kind of YouTube link, or ''.
   function ytId(u) {
@@ -1912,7 +1925,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
 
   // Returns { main, subs, videos: [{ id, title, author, why, topic }] }, videos checked twice.
   async function searchVideos(blocks, have, cats) {
-    const used = cats?.main ? `Categories already in use: main "${cats.main}"${cats.subs?.length ? `; subcategories ${cats.subs.map((x) => `"${x}"`).join(', ')}` : ''}.\n` : '';
+    const used = cats?.main ? `Categories already in use: main "${cats.main}"${cats.subs?.length ? `; subcategories ${cats.subs.map((x) => `"${x}"`).join(', ')}` : ''}.${cats.meaning ? ` Meaning: ${cats.meaning}` : ''}\n` : '';
     const res = await openaiPost('responses', {
       instructions: VIDEOS_SYSTEM,
       tools: [{ type: 'web_search', filters: { allowed_domains: ['youtube.com'] } }],
@@ -1929,6 +1942,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
     try { reply = JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] || '{}'); } catch { /* nothing usable */ }
     const clean = (x) => String(x || '').trim().slice(0, 80);
     const main = clean(reply.main) || cats?.main || '';
+    const meaning = String(reply.meaning || cats?.meaning || '').trim().slice(0, 300);
     const subs = [...new Set((Array.isArray(reply.subs) ? reply.subs : []).map(clean).filter((x) => x && x !== main))].slice(0, 4);
     const known = [main, ...subs];
     const list = Array.isArray(reply.videos) ? reply.videos : [];
@@ -1946,13 +1960,17 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
       if (out.length >= 14) break;
     }
     const about = blocks.filter((x) => x.type === 'text').map((x) => x.text).join('\n');
-    out = await checkRelevance(about, { main, subs }, out);
-    return { main, subs, videos: out };
+    out = (await checkRelevance(about, { main, subs, meaning }, out)) ?? out; // a failed check doesn't lose the search
+    return { main, subs, meaning, videos: out };
   }
 
   // What to search from: an upload's notes, links, photos and PDFs, or a find's card and files.
   async function videoSubject(kind, l, item) {
-    const where = `${l.topic ? 'My own research topic' : 'Lesson'}: ${l.title || 'Untitled'}`;
+    const others = [...l.finds.filter((f) => f.id !== item.id && f.title).map((f) => f.title),
+      ...l.entries.filter((e) => e.id !== item.id).map((e) => entryText(e).slice(0, 80)).filter(Boolean)].slice(0, 15);
+    const brief = l.textbook?.text.match(/## The assignment\n([\s\S]*?)(?=\n## |$)/)?.[1]?.trim().slice(0, 800);
+    const where = [`${l.topic ? 'My own research topic' : 'Lesson'}: ${l.title || 'Untitled'}`,
+      brief && `The assignment: ${brief}`, others.length && `Also in this ${l.topic ? 'topic' : 'lesson'}: ${others.join('; ')}`].filter(Boolean).join('\n');
     const techs = (l.techniques || []).filter((t) => TECH[t]).map((t) => TECH[t].name);
     if (kind === 'find') {
       const f = item;
@@ -1977,14 +1995,15 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
 
   const videoBusy = new Set();     // upload / find ids being searched for now (or waiting their turn)
   const videoErrors = new Map();   // id -> friendly message from the last search
+  const videoChecking = new Set(); // ids whose saved videos are being checked again
   let itemsRepaint = null;        // set by the open page
   let videoChain = Promise.resolve();
   const itemsOf = (l, kind) => (kind === 'find' ? l.finds : l.entries);
 
-  function queueVideos(kind, lessonId, itemId) {
+  function queueVideos(kind, lessonId, itemId, { keepNote = false } = {}) {
     if (!getKey() || videoBusy.has(itemId)) return;
     videoBusy.add(itemId);
-    videoErrors.delete(itemId);
+    if (!keepNote) videoErrors.delete(itemId);
     itemsRepaint?.(lessonId);
     videoChain = videoChain.then(() => runVideos(kind, lessonId, itemId));
   }
@@ -2002,7 +2021,8 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
         if (!it) return;
         const old = it.videoTopics || { main: '', subs: [] };
         const main = old.main || found.main;
-        it.videoTopics = { main, subs: [...new Set([...(old.subs || []), ...found.subs])].filter((t) => t && t !== main).slice(0, 6) };
+        it.videoTopics = { main, meaning: old.meaning || found.meaning, subs: [...new Set([...(old.subs || []), ...found.subs])].filter((t) => t && t !== main).slice(0, 6) };
+        it.videoCheck = VIDEO_CHECK_V;
         it.videos = [...(it.videos || []), ...found.videos.filter((v) => !(it.videos || []).some((w) => w.id === v.id))].slice(0, 30);
       });
     } catch (err) {
@@ -2013,6 +2033,53 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
       itemsRepaint?.(lessonId);
     }
   }
+  // Check the videos already saved on an item with the current, stricter check; drop the ones that
+  // don't fit, and search again if fewer than two are left.
+  function queueRecheck(kind, lessonId, itemId) {
+    if (!getKey() || videoBusy.has(itemId)) return;
+    videoBusy.add(itemId);
+    videoChecking.add(itemId);
+    videoErrors.delete(itemId);
+    itemsRepaint?.(lessonId);
+    videoChain = videoChain.then(() => recheckVideos(kind, lessonId, itemId));
+  }
+  async function recheckVideos(kind, lessonId, itemId) {
+    let again = false;
+    try {
+      const raw = await db.get('lessons', lessonId);
+      const l = raw && normLesson(raw);
+      const item = l && itemsOf(l, kind).find((x) => x.id === itemId);
+      if (!item || !(item.videos || []).length) return;
+      const blocks = await videoSubject(kind, l, { ...item, files: [] }); // text is enough to judge titles
+      const about = blocks.filter((x) => x.type === 'text').map((x) => x.text).join('\n');
+      const kept = await checkRelevance(about, item.videoTopics || { main: '', subs: [] }, item.videos);
+      if (!kept) return; // try again next time
+      const dropped = item.videos.length - kept.length;
+      const ids = new Set(kept.map((v) => v.id));
+      await updateLesson(lessonId, (x) => {
+        const it = itemsOf(x, kind).find((y) => y.id === itemId);
+        if (!it) return;
+        it.videos = (it.videos || []).filter((v) => ids.has(v.id));
+        it.videoCheck = VIDEO_CHECK_V;
+      });
+      again = kept.length < 2;
+      if (dropped) videoErrors.set(itemId, `Removed ${dropped} video${dropped > 1 ? 's' : ''} that didn't fit.`);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      videoBusy.delete(itemId);
+      videoChecking.delete(itemId);
+      if (again) queueVideos(kind, lessonId, itemId, { keepNote: true }); // replace what was dropped
+      else itemsRepaint?.(lessonId);
+    }
+  }
+  // Saved videos not yet checked with the current check get checked once, quietly, when a page opens.
+  function recheckOld(l) {
+    for (const kind of ['entry', 'find']) {
+      for (const it of itemsOf(l, kind)) if ((it.videos || []).length && (it.videoCheck || 0) < VIDEO_CHECK_V) queueRecheck(kind, l.id, it.id);
+    }
+  }
+
   async function removeVideo(kind, lessonId, itemId, videoId) {
     await updateLesson(lessonId, (x) => {
       const it = itemsOf(x, kind).find((y) => y.id === itemId);
@@ -2048,7 +2115,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
       ${shown.map(([t, list]) => `<div class="yt-group${t && t !== main ? ' yt-sub' : ''}">
         ${t ? `<p class="yt-topic">${t === main ? `<span class="yt-badge">Main</span> ${esc(t)}` : `<span aria-hidden="true">↳</span> ${esc(t)}`}</p>` : ''}
         <div class="yt-row">${list.map(card).join('')}</div></div>`).join('')}
-      <p class="small">${busy ? '<span class="muted">▶ Finding YouTube videos…</span>'
+      <p class="small">${busy ? `<span class="muted">${videoChecking.has(item.id) ? '▶ Checking these videos fit…' : '▶ Finding YouTube videos…'}</span>`
         : `<button type="button" class="link" ${at} data-ytfind>${vids.length ? '▶ Find more videos' : '▶ Find YouTube videos'}</button>`}
         ${err && !busy ? `<span class="muted"> ${err}</span>` : ''}</p></div>`;
   }
@@ -2428,6 +2495,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
     };
     findsChanged = () => paint();
     itemsRepaint = () => paint();
+    (await allLessons()).forEach(recheckOld);
     cleanups.push(() => { findsChanged = null; itemsRepaint = null; });
     await paint();
   }
@@ -2481,6 +2549,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
     };
     cleanups.push(() => { findsChanged = null; itemsRepaint = null; });
     resumeFiling(l);
+    recheckOld(l);
     await paint();
   }
 
