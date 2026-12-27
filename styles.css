@@ -626,3 +626,20 @@ mark { background: color-mix(in srgb, var(--progress) 30%, transparent); color: 
 .ask-box textarea { min-height: 0; font-size: 0.92rem; }
 .ask-box .row { margin-top: 6px; gap: 10px; align-items: center; }
 .ask-box .qa-a { font-size: 0.9rem; }
+
+/* Changing a find's tags by hand */
+.find-tags { align-items: center; }
+.tag-edit-btn { font-size: 0.8rem; padding: 2px 4px; }
+.tag-editor { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--paper); border: 1px solid var(--line); }
+.tag-editor .row { gap: 6px; flex-wrap: nowrap; }
+.tag-editor input { flex: 1; min-width: 0; margin: 0; }
+.tag-chip { display: inline-flex; align-items: center; gap: 4px; }
+.tag-chip button { border: 0; background: none; padding: 0 2px; min-height: 0; font-size: 0.75rem; line-height: 1; color: var(--muted); cursor: pointer; }
+.tag-chip button:hover { color: var(--danger); }
+.tag-suggest { align-items: center; }
+.tag-suggest .chip { opacity: 0.75; }
+
+/* Small buttons inside a card (Ask, tag Done): sized to the card's small text, not the page's main buttons */
+.ask-box [data-askgo], .tag-editor [data-tagdone] { padding: 4px 12px; font-size: 0.72rem; line-height: 1.4; }
+.ask-box textarea { padding: 6px 8px; }
+.tag-editor input { padding: 4px 8px; font-size: 0.85rem; }

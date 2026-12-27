@@ -1817,7 +1817,8 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
         const at = finds.findIndex((x) => x.id === findId);
         if (at < 0) return finds; // deleted while OpenAI was working
         const cur = finds[at]; // the saved find, with any progress made while OpenAI was working
-        const keep = { files: cur.files, stage: cur.stage, verdict: cur.verdict, triedNote: cur.triedNote, videos: cur.videos, videoTopics: cur.videoTopics, qa: cur.qa };
+        const keep = { files: cur.files, stage: cur.stage, verdict: cur.verdict, triedNote: cur.triedNote, videos: cur.videos, videoTopics: cur.videoTopics, qa: cur.qa,
+          ...(cur.tagsEdited ? { tags: cur.tags, tagsEdited: true } : {}) };
         const made = cards.map((c, i) => ({ ...c, ...(i ? {} : keep), id: i ? uid() : findId, created: f.created + i, status: 'filed' }));
         newCards = made.filter((c) => !(c.videos || []).length).map((c) => c.id);
         return [...finds.slice(0, at), ...made, ...finds.slice(at + 1)];
@@ -2148,11 +2149,12 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
   // Call at the start of a repaint; call what it returns after, to put the cursor back.
   function keepAskFocus() {
     const el = document.activeElement;
-    const id = el?.dataset?.askq;
-    if (!id) return () => {};
+    const attr = el?.dataset?.askq ? 'data-askq' : el?.dataset?.tagin ? 'data-tagin' : '';
+    if (!attr) return () => {};
+    const id = el.getAttribute(attr);
     const [a, b] = [el.selectionStart, el.selectionEnd];
     return () => {
-      const t = document.querySelector(`[data-askq="${id}"]`);
+      const t = document.querySelector(`[${attr}="${id}"]`);
       if (t && !t.disabled) { t.focus(); t.setSelectionRange(a, b); }
     };
   }
@@ -2283,6 +2285,68 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     </div>`;
   }
 
+  /* Tags on a find: OpenAI suggests them when filing, and you can change them by hand.
+   * Once changed by hand (f.tagsEdited), filing the find again keeps yours. */
+  const tagEditing = new Set(); // find ids with the tag editor open
+  const cleanTag = (t) => String(t || '').trim().replace(/^#+/, '').replace(/\s+/g, ' ').toLowerCase().slice(0, 30);
+  function tagsHtml(f, l, index) {
+    const tags = f.tags || [];
+    const at = `data-find="${f.id}" data-lesson="${l.id}"`;
+    if (!tagEditing.has(f.id)) {
+      return `<div class="chips find-tags">${tags.map((t) => `<button type="button" class="chip find-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}
+        <button type="button" class="link small tag-edit-btn" ${at} data-tagedit aria-label="Change tags" title="Change tags">${tags.length ? '✎' : '+ Add tags'}</button></div>`;
+    }
+    const used = [...new Set([...index.values()].flatMap((x) => x.f.tags || []))].filter((t) => !tags.includes(t)).sort();
+    return `<div class="tag-editor">
+      <div class="chips">${tags.map((t) => `<span class="chip tag-chip">#${esc(t)}<button type="button" ${at} data-tagdel="${esc(t)}" aria-label="Remove #${esc(t)}" title="Remove">✕</button></span>`).join('') || '<span class="small muted">No tags yet.</span>'}</div>
+      <div class="row"><input type="text" ${at} data-tagin="${f.id}" list="tags-${f.id}" placeholder="Type a tag, press Enter" maxlength="40" autocomplete="off">
+        <datalist id="tags-${f.id}">${used.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
+        <button type="button" class="primary" ${at} data-tagdone>Done</button></div>
+      ${used.length ? `<div class="chips tag-suggest"><span class="small muted">Tap to add:</span>${used.slice(0, 12).map((t) => `<button type="button" class="chip" ${at} data-tagadd="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
+    </div>`;
+  }
+  const setTags = (lessonId, findId, fn) => changeFinds(lessonId, (finds) => finds.map((x) => (x.id === findId
+    ? { ...x, tags: [...new Set(fn(x.tags || []).map(cleanTag).filter(Boolean))].slice(0, 12), tagsEdited: true } : x)));
+  function wireTags(paint) {
+    $$('[data-tagedit]').forEach((b) => { b.onclick = async () => {
+      tagEditing.add(b.dataset.find);
+      await paint();
+      document.querySelector(`[data-tagin="${b.dataset.find}"]`)?.focus();
+    }; });
+    $$('[data-tagdone]').forEach((b) => { b.onclick = async () => {
+      const box = document.querySelector(`[data-tagin="${b.dataset.find}"]`);
+      if (box?.value.trim()) await setTags(b.dataset.lesson, b.dataset.find, (t) => [...t, ...box.value.split(',')]);
+      tagEditing.delete(b.dataset.find);
+      paint();
+    }; });
+    $$('[data-tagdel]').forEach((b) => { b.onclick = () => setTags(b.dataset.lesson, b.dataset.find, (t) => t.filter((x) => x !== b.dataset.tagdel)); });
+    $$('[data-tagadd]').forEach((b) => { b.onclick = () => setTags(b.dataset.lesson, b.dataset.find, (t) => [...t, b.dataset.tagadd]); });
+    $$('[data-tagin]').forEach((box) => {
+      // Enter or a comma adds what's typed; Escape closes; Backspace in the empty box removes the last tag.
+      box.onkeydown = (e) => {
+        const { find, lesson } = box.dataset;
+        if (e.key === 'Enter' || e.key === ',') {
+          e.preventDefault();
+          const v = box.value;
+          box.value = '';
+          if (cleanTag(v)) setTags(lesson, find, (t) => [...t, ...v.split(',')]);
+        } else if (e.key === 'Escape') {
+          tagEditing.delete(find);
+          paint();
+        } else if (e.key === 'Backspace' && !box.value) {
+          setTags(lesson, find, (t) => t.slice(0, -1));
+        }
+      };
+      // Picking a suggestion from the list adds it straight away.
+      box.oninput = (e) => {
+        if (e.inputType === 'insertReplacementText' || !e.inputType) {
+          const v = box.value;
+          if ([...(box.list?.options || [])].some((o) => o.value === v)) { box.value = ''; setTags(box.dataset.lesson, box.dataset.find, (t) => [...t, v]); }
+        }
+      };
+    });
+  }
+
   function findCard(f, l, index, { showLesson = false } = {}) {
     const actions = `<div class="entry-actions small">
       ${f.status === 'raw' ? `<button type="button" class="link" data-refile="${f.id}" data-lesson="${l.id}">${findErrors.has(f.id) ? 'Try again' : 'File it'}</button>` : ''}
@@ -2305,12 +2369,12 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
       ${f.gist ? `<p>${esc(f.gist)}</p>` : ''}
       ${f.why ? `<p class="find-why small">${esc(f.why)}</p>` : ''}
       ${link}
-      ${videosHtml('find', f, l.id)}
-      ${askHtml('find', f, l.id)}
-      ${(f.tags || []).length ? `<div class="chips">${f.tags.map((t) => `<button type="button" class="chip find-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
+      ${tagsHtml(f, l, index)}
       ${links.length || (f.techniques || []).length ? `<div class="find-links small"><span class="muted">Connects to</span>
         ${(f.techniques || []).filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join('')}
         ${links.map((x) => `<a href="${findHref(x.l, x.f)}" data-goto="${x.f.id}">${esc(x.f.title || x.f.raw.slice(0, 40) || 'Untitled find')}</a>${x.l.id !== l.id ? `<span class="muted"> (${esc(x.l.title || 'Untitled')})</span>` : ''}`).join('<span class="muted"> · </span>')}</div>` : ''}
+      ${videosHtml('find', f, l.id)}
+      ${askHtml('find', f, l.id)}
       ${progressHtml(f, l)}
       ${f.raw ? `<details class="small find-pasted"><summary>What I pasted</summary><p class="notes">${esc(f.raw)}</p></details>` : ''}
       ${actions}</article>`;
@@ -2391,6 +2455,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
       if (x) openLightbox(urlFor(x.blob), x.name || 'Attached picture');
     }; });
     $$('.find-tag').forEach((b) => { b.onclick = () => { state.tag = b.dataset.tag; paint(); }; });
+    wireTags(paint);
     $$('[data-fdel]').forEach((b) => { b.onclick = async () => {
       if (!confirm('Delete this find? This can\'t be undone.')) return;
       await changeFinds(b.dataset.lesson, (finds) => finds.filter((x) => x.id !== b.dataset.fdel));
