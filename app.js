@@ -1349,11 +1349,22 @@ Write my textbook page for this lesson.` });
       if (tab === 'research') paint();
     };
     cleanups.push(() => { findsChanged = null; });
+    // Videos found in the background: take them into this page's copy, so a later save keeps them.
+    videosRepaint = async (lessonId) => {
+      if (lessonId !== l.id) return;
+      const fresh = await db.get('lessons', l.id);
+      if (!fresh) return;
+      const n = normLesson(fresh);
+      l.finds = n.finds;
+      for (const e of l.entries) e.videos = n.entries.find((x) => x.id === e.id)?.videos || e.videos;
+      if (editing === null && tab !== 'book') paint(); // never wipe a half-filled upload form
+    };
+    cleanups.push(() => { videosRepaint = null; });
     resumeFiling(l);
 
     const linkLine = (u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(u))} ↗</a>`;
     const entryView = async (e) => {
-      const actions = `<div class="entry-actions small">
+      const actions = `${videosHtml('entry', e, l.id)}<div class="entry-actions small">
         ${e.kind === 'upload' ? `<button type="button" class="link" data-edit="${e.id}">Edit</button>` : ''}
         <button type="button" class="link" data-del="${e.id}">Delete</button></div>`;
       const when = `<span class="small muted">${new Date(e.created).toLocaleDateString()}</span>`;
@@ -1429,7 +1440,7 @@ Write my textbook page for this lesson.` });
           </div>
           ${keyHint()}
           <div id="book">${await textbookHtml()}</div>` : `
-          <div style="margin:14px 0">${editing === 'new' ? uploadForm() : '<button type="button" class="primary" id="add">+ Add slides, photos, PDFs, links or notes</button>'}</div>
+          ${editing === 'new' ? `<div style="margin:14px 0">${uploadForm()}</div>` : `<div class="row" style="margin:14px 0"><button type="button" class="primary" id="add">+ Add slides, photos, PDFs, links or notes</button>${videosAllButton('entry', l)}</div>`}
           <div class="entries">${cards.join('') || '<div class="empty">Nothing here yet. Add your college slides (PDF), photos of the board and your samples, assignment briefs, handouts, links and quick notes from class.</div>'}</div>`}`;
       if (draft && $('#f-raw')) $('#f-raw').value = draft;
       if (typing) $('#f-raw')?.focus();
@@ -1439,6 +1450,7 @@ Write my textbook page for this lesson.` });
     const wire = () => {
       $$('[data-view]').forEach((b) => { b.onclick = () => { tab = b.dataset.view; paint(); }; });
       if (tab === 'research') wireResearch(l, findTag, paint);
+      wireVideos();
       wirePictureCards(); // book pictures in the page open big
       if ($('#add')) $('#add').onclick = () => { editing = 'new'; paint().then(() => $('#u-text').focus()); };
       $$('[data-edit]').forEach((b) => { b.onclick = () => { editing = b.dataset.edit; paint(); }; });
@@ -1489,12 +1501,15 @@ Write my textbook page for this lesson.` });
         if (notPdf) return alert(`"${notPdf.name}" isn't a PDF. Add pictures under Photos instead.`);
         const tooBig = pdfFiles.find((f) => f.size > PDF_MAX_MB * 1024 * 1024);
         if (tooBig) return alert(`"${tooBig.name}" is over ${PDF_MAX_MB} MB, too big for OpenAI to read. Save a smaller copy (e.g. Preview › File › Export › Reduce File Size) and add that.`);
+        let newEntry = null;
         try {
           const photos = await Promise.all(files.map(shrink));
           const pdfs = pdfFiles.map((f) => ({ name: f.name, blob: new Blob([f], { type: 'application/pdf' }) }));
           if (photos.length || pdfs.length) navigator.storage?.persist?.().catch(() => {});
           if (editing === 'new') {
-            l.entries.push({ id: uid(), kind: 'upload', photos, pdfs, links, text, created: Date.now() });
+            const e = { id: uid(), kind: 'upload', photos, pdfs, links, text, created: Date.now() };
+            l.entries.push(e);
+            newEntry = e.id;
           } else {
             const e = l.entries.find((x) => x.id === editing);
             const kept = $('#u-clear')?.checked ? [] : e.photos || [];
@@ -1504,6 +1519,7 @@ Write my textbook page for this lesson.` });
           await save();
           editing = null;
           paint();
+          if (newEntry) queueVideos('entry', l.id, newEntry); // find YouTube videos for the new upload
         } catch (err) {
           alert(`Couldn't save that: ${err.message || err}. Check there's space on this device.`);
         }
@@ -1790,14 +1806,17 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
       const content = files.length ? [{ type: 'text', text: prompt }, ...files] : prompt;
       const text = await aiStream({ system: FINDS_SYSTEM, messages: [{ role: 'user', content }], maxTokens: 6000, json: true });
       const cards = parseFinds(text, f.raw, new Set(others.map((x) => x.f.id)));
+      let newCards = [];
       await changeFinds(lessonId, (finds) => {
         const at = finds.findIndex((x) => x.id === findId);
         if (at < 0) return finds; // deleted while OpenAI was working
         const cur = finds[at]; // the saved find, with any progress made while OpenAI was working
-        const keep = { files: cur.files, stage: cur.stage, verdict: cur.verdict, triedNote: cur.triedNote };
+        const keep = { files: cur.files, stage: cur.stage, verdict: cur.verdict, triedNote: cur.triedNote, videos: cur.videos };
         const made = cards.map((c, i) => ({ ...c, ...(i ? {} : keep), id: i ? uid() : findId, created: f.created + i, status: 'filed' }));
+        newCards = made.filter((c) => !(c.videos || []).length).map((c) => c.id);
         return [...finds.slice(0, at), ...made, ...finds.slice(at + 1)];
       });
+      newCards.forEach((id) => queueVideos('find', lessonId, id)); // then find YouTube videos for each card
     } catch (err) {
       console.error(err);
       findErrors.set(findId, err instanceof SyntaxError ? 'OpenAI\'s reply came back garbled. Try again.' : askError(err));
@@ -1811,6 +1830,188 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
   function resumeFiling(l) {
     if (!getKey()) return;
     l.finds.filter((f) => f.status === 'filing' && !filing.has(f.id)).forEach((f) => fileFind(l.id, f.id));
+  }
+
+  /* ---------- YouTube videos ----------
+   * Each upload and each research find can carry videos that show what it's about:
+   *   videos: [{ id, title, author, why }]   (id = the YouTube video id)
+   * OpenAI searches the web, YouTube only, from what was uploaded or pasted. Every link is then
+   * checked with YouTube itself (oEmbed), so a made-up or deleted video is never kept.
+   * Searches run one at a time; the open page repaints through videosRepaint. */
+  const VIDEOS_SYSTEM = `You find YouTube videos for a fashion design student at the British Academy of Fashion Design. They learn by watching, not reading. You get one thing they saved: college slides, photos, notes or links from a lesson, or something they found while researching. Search YouTube for videos that show it: technique tutorials and demonstrations, garment construction, designers and their collections, runway footage, museum and archive talks, fabric and material explainers.
+
+- Work out what the material is really about (the technique, designer, garment, fabric or idea), then search for that.
+- Pick videos that show the thing clearly, close up and step by step where it's a technique. Prefer well-made videos in English; a good non-English demonstration is fine when the hands show it all.
+- Only give videos you actually found in your search results, with their exact YouTube URL. Never make up or guess a link.
+- Skip videos they already have (listed in the message).
+- Reply with JSON only, no other text: {"videos":[{"url":"https://www.youtube.com/watch?v=…","why":"one short line: what they'll see in it"}]}. Give 3 to 5, best first. If nothing fits, give {"videos":[]}.`;
+
+  // The 11-character id from any kind of YouTube link, or ''.
+  function ytId(u) {
+    try {
+      const x = new URL(String(u).trim());
+      const host = x.hostname.replace(/^(www|m|music)\./, '');
+      let id = '';
+      if (host === 'youtu.be') id = x.pathname.split('/')[1];
+      else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+        id = x.searchParams.get('v') || (x.pathname.match(/^\/(?:shorts|embed|live|v)\/([^/?#]+)/) || [])[1] || '';
+      }
+      return /^[\w-]{11}$/.test(id) ? id : '';
+    } catch { return ''; }
+  }
+  const ytUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
+
+  // Ask YouTube whether the video exists. null = it doesn't (or was removed).
+  async function checkVideo(id, cited) {
+    try {
+      const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(ytUrl(id))}`);
+      if (r.status === 401 || r.status === 403) return {}; // real, but its owner turned off embedding
+      if (!r.ok) return null;
+      const d = await r.json();
+      return { title: d.title || '', author: d.author_name || '' };
+    } catch {
+      return cited ? {} : null; // couldn't ask YouTube: keep it only if it came straight from the search
+    }
+  }
+
+  // Chat-style blocks -> OpenAI Responses input.
+  const toInput = (b) => (b.type === 'text' ? { type: 'input_text', text: b.text }
+    : b.type === 'image' ? { type: 'input_image', image_url: `data:${b.source.media_type};base64,${b.source.data}` }
+    : { type: 'input_file', filename: b.name, file_data: `data:application/pdf;base64,${b.data}` });
+
+  async function searchVideos(blocks, have) {
+    const res = await openaiPost('responses', {
+      instructions: VIDEOS_SYSTEM,
+      tools: [{ type: 'web_search', filters: { allowed_domains: ['youtube.com'] } }],
+      max_output_tokens: 8000,
+      input: [{ role: 'user', content: [...blocks,
+        { type: 'text', text: have.length ? `Videos I already have (find different ones):\n${have.map(ytUrl).join('\n')}` : 'Find YouTube videos for this.' },
+      ].map(toInput) }],
+    });
+    const data = await res.json();
+    const parts = (data.output || []).filter((o) => o.type === 'message').flatMap((o) => o.content || []).filter((c) => c.type === 'output_text');
+    const text = parts.map((c) => c.text).join('');
+    const cited = new Set(parts.flatMap((c) => c.annotations || []).filter((a) => a.type === 'url_citation').map((a) => ytId(a.url)).filter(Boolean));
+    let list = [];
+    try { list = JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] || '{}').videos || []; } catch { /* use the citations below */ }
+    if (!Array.isArray(list) || !list.length) list = [...cited].map((id) => ({ url: ytUrl(id) }));
+    const seen = new Set(have);
+    const out = [];
+    for (const v of list) {
+      const id = ytId(v?.url);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const meta = await checkVideo(id, cited.has(id));
+      if (!meta) continue;
+      out.push({ id, title: (meta.title || 'YouTube video').slice(0, 160), author: (meta.author || '').slice(0, 80), why: String(v.why || '').trim().slice(0, 200) });
+      if (out.length >= 5) break;
+    }
+    return out;
+  }
+
+  // What to search from: an upload's notes, links, photos and PDFs, or a find's card and files.
+  async function videoSubject(kind, l, item) {
+    const where = `${l.topic ? 'My own research topic' : 'Lesson'}: ${l.title || 'Untitled'}`;
+    const techs = (l.techniques || []).filter((t) => TECH[t]).map((t) => TECH[t].name);
+    if (kind === 'find') {
+      const f = item;
+      const text = [where, f.title && `What I found: ${f.title}`, f.gist, f.why && `Why it matters: ${f.why}`,
+        (f.tags || []).length && `Tags: ${f.tags.join(', ')}`, f.url && `Link: ${f.url}`, f.raw && `What I pasted:\n"""\n${f.raw}\n"""`].filter(Boolean).join('\n');
+      return [{ type: 'text', text }, ...await findFileBlocks((f.files || []).filter((x) => fileKind(x) !== 'epub'))];
+    }
+    const e = item;
+    const blocks = [{ type: 'text', text: [where, techs.length && `Techniques covered: ${techs.join(', ')}`,
+      `What I uploaded from class:\n${entryText(e) || '(only photos or PDFs, below)'}`].filter(Boolean).join('\n') }];
+    let bytes = 0;
+    for (const p of e.pdfs || (e.kind === 'file' && isPdf(e.name, e.blob) ? [{ name: e.name, blob: e.blob }] : [])) {
+      bytes += p.blob.size;
+      if (bytes > 45 * 1024 * 1024) break;
+      blocks.push({ type: 'text', text: `PDF: ${p.name}` }, { type: 'file', name: p.name || 'slides.pdf', data: await blobToBase64(p.blob) });
+    }
+    for (const b of (e.photos || (e.blob && e.kind === 'photo' ? [e.blob] : [])).slice(0, 8)) {
+      blocks.push({ type: 'image', source: { type: 'base64', media_type: b.type || 'image/jpeg', data: await blobToBase64(b) } });
+    }
+    return blocks;
+  }
+
+  const videoBusy = new Set();     // upload / find ids being searched for now (or waiting their turn)
+  const videoErrors = new Map();   // id -> friendly message from the last search
+  let videosRepaint = null;        // set by the open page
+  let videoChain = Promise.resolve();
+  const itemsOf = (l, kind) => (kind === 'find' ? l.finds : l.entries);
+
+  function queueVideos(kind, lessonId, itemId) {
+    if (!getKey() || videoBusy.has(itemId)) return;
+    videoBusy.add(itemId);
+    videoErrors.delete(itemId);
+    videosRepaint?.(lessonId);
+    videoChain = videoChain.then(() => runVideos(kind, lessonId, itemId));
+  }
+  async function runVideos(kind, lessonId, itemId) {
+    try {
+      const raw = await db.get('lessons', lessonId);
+      const l = raw && normLesson(raw);
+      const item = l && itemsOf(l, kind).find((x) => x.id === itemId);
+      if (!item) return;
+      const have = (item.videos || []).map((v) => v.id);
+      const found = await searchVideos(await videoSubject(kind, l, item), have);
+      if (!found.length) videoErrors.set(itemId, have.length ? 'No more good videos found.' : 'No good videos found for this one.');
+      else await updateLesson(lessonId, (x) => {
+        const it = itemsOf(x, kind).find((y) => y.id === itemId);
+        if (it) it.videos = [...(it.videos || []), ...found.filter((v) => !(it.videos || []).some((w) => w.id === v.id))].slice(0, 15);
+      });
+    } catch (err) {
+      console.error(err);
+      videoErrors.set(itemId, askError(err));
+    } finally {
+      videoBusy.delete(itemId);
+      videosRepaint?.(lessonId);
+    }
+  }
+  async function removeVideo(kind, lessonId, itemId, videoId) {
+    await updateLesson(lessonId, (x) => {
+      const it = itemsOf(x, kind).find((y) => y.id === itemId);
+      if (it) it.videos = (it.videos || []).filter((v) => v.id !== videoId);
+    });
+    videosRepaint?.(lessonId);
+  }
+
+  // The row of videos under an upload or a find, with a button to find (more).
+  function videosHtml(kind, item, lessonId) {
+    const vids = item.videos || [];
+    const at = `data-yt="${kind}" data-item="${item.id}" data-lesson="${lessonId}"`;
+    const busy = videoBusy.has(item.id);
+    const err = videoErrors.get(item.id);
+    if (!vids.length && !busy && !err && !getKey()) return '';
+    return `<div class="yt">
+      ${vids.length ? `<div class="yt-row">${vids.map((v) => `<div class="yt-item">
+        <a class="yt-card" href="${ytUrl(v.id)}" target="_blank" rel="noopener noreferrer">
+          <span class="yt-thumb"><img src="https://i.ytimg.com/vi/${v.id}/mqdefault.jpg" alt="" loading="lazy"><span class="yt-play" aria-hidden="true">▶</span></span>
+          <span class="yt-title">${esc(v.title)}</span>
+          ${v.author ? `<span class="yt-by">${esc(v.author)}</span>` : ''}
+          ${v.why ? `<span class="yt-why">${esc(v.why)}</span>` : ''}</a>
+        <button type="button" class="yt-x" ${at} data-ytdel="${v.id}" aria-label="Remove this video" title="Remove this video">✕</button></div>`).join('')}</div>` : ''}
+      <p class="small">${busy ? '<span class="muted">▶ Finding YouTube videos…</span>'
+        : `<button type="button" class="link" ${at} data-ytfind>${vids.length ? '▶ Find more videos' : '▶ Find YouTube videos'}</button>`}
+        ${err && !busy ? `<span class="muted"> ${err}</span>` : ''}</p></div>`;
+  }
+  // "Find videos for all": everything here that has none yet.
+  function videosAllButton(kind, l) {
+    const items = itemsOf(l, kind).filter((x) => kind !== 'find' || x.status === 'filed');
+    const left = items.filter((x) => !(x.videos || []).length && !videoBusy.has(x.id));
+    if (!getKey() || !left.length) return '';
+    return `<button type="button" data-ytall="${kind}" data-lesson="${l.id}">▶ Find YouTube videos for ${left.length === items.length ? 'all' : `the other ${left.length}`}</button>`;
+  }
+  function wireVideos() {
+    $$('[data-ytfind]').forEach((b) => { b.onclick = () => queueVideos(b.dataset.yt, b.dataset.lesson, b.dataset.item); });
+    $$('[data-ytdel]').forEach((b) => { b.onclick = () => removeVideo(b.dataset.yt, b.dataset.lesson, b.dataset.item, b.dataset.ytdel); });
+    $$('[data-ytall]').forEach((b) => { b.onclick = async () => {
+      const raw = await db.get('lessons', b.dataset.lesson);
+      if (!raw) return;
+      const kind = b.dataset.ytall;
+      itemsOf(normLesson(raw), kind).filter((x) => (kind !== 'find' || x.status === 'filed') && !(x.videos || []).length)
+        .forEach((x) => queueVideos(kind, b.dataset.lesson, x.id));
+    }; });
   }
 
   // Connections both ways, oldest first, skipping finds that were deleted.
@@ -1867,6 +2068,7 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
       ${f.gist ? `<p>${esc(f.gist)}</p>` : ''}
       ${f.why ? `<p class="find-why small">${esc(f.why)}</p>` : ''}
       ${link}
+      ${videosHtml('find', f, l.id)}
       ${(f.tags || []).length ? `<div class="chips">${f.tags.map((t) => `<button type="button" class="chip find-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
       ${links.length || (f.techniques || []).length ? `<div class="find-links small"><span class="muted">Connects to</span>
         ${(f.techniques || []).filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join('')}
@@ -1901,10 +2103,11 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
         <div class="row" style="margin-top:8px"><button type="button" class="primary" id="f-add">Add</button>
           <label class="btn">Attach files…<input type="file" accept="${FIND_FILE_ACCEPT}" multiple id="f-files" hidden></label>
           ${pending.length ? `<span class="small">${pending.length} file${pending.length > 1 ? 's' : ''} ready: ${esc(pending.map((x) => x.name).join(', '))} · <button type="button" class="link" id="f-files-clear">Remove</button></span>` : ''}</div>
-        <p class="small muted" style="margin-top:6px">Pasting into the empty box adds it straight away. Type first if you want to add your own words, then press Add (or ⌘↵). Attach pictures, videos, PDFs or EPUBs (books) to go with it.</p>
+        <p class="small muted" style="margin-top:6px">Paste or type, add your own words if you like, then press Add (or ⌘↵). Attach pictures, videos, PDFs or EPUBs (books) to go with it.</p>
       </div>
       ${l.topic ? stageFilter(finds, state) : ''}
       ${keyHint()}
+      ${videosAllButton('find', l) ? `<div class="row" style="margin:10px 0">${videosAllButton('find', l)}</div>` : ''}
       ${finds.some((f) => f.status === 'filed') ? '<p class="small muted">Cards are written by AI from what you pasted. Check anything you\'ll rely on.</p>' : ''}
       ${tagFilter(finds, state)}
       ${finds.length ? `<div class="finds">${shown.map((f) => findCard(f, l, index)).join('')}</div>`
@@ -1933,6 +2136,7 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
 
   // Handlers shared by a lesson's Research tab and the Research board.
   function wireFindCards(state, paint) {
+    wireVideos();
     $$('[data-filter]').forEach((b) => { b.onclick = () => { state.tag = b.dataset.filter; paint(); }; });
     $$('[data-stagefilter]').forEach((b) => { b.onclick = () => { state.stage = b.dataset.stagefilter; paint(); }; });
     const setFind = (b, patch) => changeFinds(b.dataset.lesson, (finds) => finds.map((x) => (x.id === b.dataset.find ? { ...x, ...patch } : x)));
@@ -1970,8 +2174,9 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
 
   function wireResearch(l, state, paint) {
     wireFindCards(state, paint);
-    const box = $('#f-raw');
     const add = async () => {
+      const box = $('#f-raw'); // read at press time, so pasted or typed text is always picked up
+      if (!box) return;
       const text = box.value;
       const files = state.files || [];
       if (!text.trim() && !files.length) return box.focus();
@@ -1992,14 +2197,14 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
       } catch (err) {
         alert(`${err.message || err}.`);
       }
-      const draft = box.value;
+      const draft = $('#f-raw')?.value || '';
       await paint();
       if ($('#f-raw')) { $('#f-raw').value = draft; $('#f-raw').focus(); }
     };
     if ($('#f-files-clear')) $('#f-files-clear').onclick = () => { state.files = []; paint(); };
     $('#f-add').onclick = add;
-    box.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } };
-    box.onpaste = () => { if (!box.value.trim()) setTimeout(add, 0); };
+    // Pasting only fills the box; nothing is added or summarised until Add (or ⌘↵).
+    $('#f-raw').onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } };
   }
 
   const boardFilter = { tag: '', q: '', stage: '' };
@@ -2049,7 +2254,8 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
       wireFindCards(boardFilter, paint);
     };
     findsChanged = () => paint();
-    cleanups.push(() => { findsChanged = null; });
+    videosRepaint = () => paint();
+    cleanups.push(() => { findsChanged = null; videosRepaint = null; });
     await paint();
   }
 
@@ -2093,7 +2299,12 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
       if (pendingFocus) { const f = pendingFocus; pendingFocus = null; setTimeout(() => flashFind(f), 50); }
     };
     findsChanged = (lessonId, finds) => { if (lessonId === l.id) { l.finds = finds; paint(); } };
-    cleanups.push(() => { findsChanged = null; });
+    videosRepaint = async (lessonId) => {
+      if (lessonId !== l.id) return;
+      const fresh = await db.get('lessons', l.id);
+      if (fresh) { l.finds = normLesson(fresh).finds; paint(); }
+    };
+    cleanups.push(() => { findsChanged = null; videosRepaint = null; });
     resumeFiling(l);
     await paint();
   }
@@ -2781,22 +2992,15 @@ Keep it conversational and reasonably short; use a few short headings or bullets
     }) };
   }
 
-  // Stream a reply; onText gets the text so far. Returns the full text.
-  async function aiStream({ system, messages, maxTokens = 16000, onText = () => {}, json = false }) {
+  // One OpenAI request. If the key can't use a model, try the next one, and remember the one that works.
+  async function openaiPost(path, body) {
     const key = getKey();
     if (!key) throw new Error('Add your OpenAI API key in Settings first.');
-    const request = (model) => fetch('https://api.openai.com/v1/chat/completions', {
+    const request = (model) => fetch(`https://api.openai.com/v1/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        model,
-        stream: true,
-        max_completion_tokens: maxTokens,
-        ...(json ? { response_format: { type: 'json_object' } } : {}),
-        messages: [{ role: 'system', content: system }, ...messages.map(toOpenAI)],
-      }),
+      body: JSON.stringify({ model, ...body }),
     });
-    // If the key can't use a model, try the next one, and remember the one that works.
     let res, failure;
     for (const model of new Set([openaiModel(), OPENAI_DEFAULT_MODEL, OPENAI_BACKUP_MODEL])) {
       res = await request(model);
@@ -2815,6 +3019,17 @@ Keep it conversational and reasonably short; use a few short headings or bullets
       }
     }
     if (!res.ok) throw failure;
+    return res;
+  }
+
+  // Stream a reply; onText gets the text so far. Returns the full text.
+  async function aiStream({ system, messages, maxTokens = 16000, onText = () => {}, json = false }) {
+    const res = await openaiPost('chat/completions', {
+      stream: true,
+      max_completion_tokens: maxTokens,
+      ...(json ? { response_format: { type: 'json_object' } } : {}),
+      messages: [{ role: 'system', content: system }, ...messages.map(toOpenAI)],
+    });
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = '', text = '', refusal = '';
