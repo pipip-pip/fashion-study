@@ -1350,7 +1350,7 @@ Write my textbook page for this lesson.` });
     };
     cleanups.push(() => { findsChanged = null; });
     // Videos found in the background: take them into this page's copy, so a later save keeps them.
-    videosRepaint = async (lessonId) => {
+    itemsRepaint = async (lessonId) => {
       if (lessonId !== l.id) return;
       const fresh = await db.get('lessons', l.id);
       if (!fresh) return;
@@ -1358,16 +1358,16 @@ Write my textbook page for this lesson.` });
       l.finds = n.finds;
       for (const e of l.entries) {
         const x = n.entries.find((y) => y.id === e.id);
-        if (x) Object.assign(e, { videos: x.videos, videoTopics: x.videoTopics });
+        if (x) Object.assign(e, { videos: x.videos, videoTopics: x.videoTopics, qa: x.qa });
       }
       if (editing === null && tab !== 'book') paint(); // never wipe a half-filled upload form
     };
-    cleanups.push(() => { videosRepaint = null; });
+    cleanups.push(() => { itemsRepaint = null; });
     resumeFiling(l);
 
     const linkLine = (u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(u))} ↗</a>`;
     const entryView = async (e) => {
-      const actions = `${videosHtml('entry', e, l.id)}<div class="entry-actions small">
+      const actions = `${videosHtml('entry', e, l.id)}${askHtml('entry', e, l.id)}<div class="entry-actions small">
         ${e.kind === 'upload' ? `<button type="button" class="link" data-edit="${e.id}">Edit</button>` : ''}
         <button type="button" class="link" data-del="${e.id}">Delete</button></div>`;
       const when = `<span class="small muted">${new Date(e.created).toLocaleDateString()}</span>`;
@@ -1416,6 +1416,7 @@ Write my textbook page for this lesson.` });
     const paint = async () => {
       const draft = $('#f-raw')?.value; // keep a half-typed find across repaints
       const typing = document.activeElement?.id === 'f-raw';
+      const restoreAsk = keepAskFocus();
       const sorted = [...l.entries].sort((a, b) => b.created - a.created);
       const cards = await Promise.all(sorted.map(async (e) => (editing === e.id
         ? uploadForm(e) : `<div class="entry">${await entryView(e)}</div>`)));
@@ -1447,6 +1448,7 @@ Write my textbook page for this lesson.` });
           <div class="entries">${cards.join('') || '<div class="empty">Nothing here yet. Add your college slides (PDF), photos of the board and your samples, assignment briefs, handouts, links and quick notes from class.</div>'}</div>`}`;
       if (draft && $('#f-raw')) $('#f-raw').value = draft;
       if (typing) $('#f-raw')?.focus();
+      restoreAsk();
       wire();
     };
 
@@ -1814,7 +1816,7 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
         const at = finds.findIndex((x) => x.id === findId);
         if (at < 0) return finds; // deleted while OpenAI was working
         const cur = finds[at]; // the saved find, with any progress made while OpenAI was working
-        const keep = { files: cur.files, stage: cur.stage, verdict: cur.verdict, triedNote: cur.triedNote, videos: cur.videos, videoTopics: cur.videoTopics };
+        const keep = { files: cur.files, stage: cur.stage, verdict: cur.verdict, triedNote: cur.triedNote, videos: cur.videos, videoTopics: cur.videoTopics, qa: cur.qa };
         const made = cards.map((c, i) => ({ ...c, ...(i ? {} : keep), id: i ? uid() : findId, created: f.created + i, status: 'filed' }));
         newCards = made.filter((c) => !(c.videos || []).length).map((c) => c.id);
         return [...finds.slice(0, at), ...made, ...finds.slice(at + 1)];
@@ -1841,7 +1843,7 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
    *   videoTopics: { main, subs: [] }   the main category and subcategories OpenAI saw in it
    * OpenAI searches the web, YouTube only, from what was uploaded or pasted. Every link is then
    * checked with YouTube itself (oEmbed), so a made-up or deleted video is never kept.
-   * Searches run one at a time; the open page repaints through videosRepaint. */
+   * Searches run one at a time; the open page repaints through itemsRepaint. */
   const VIDEOS_SYSTEM = `You find YouTube videos for a fashion design student at the British Academy of Fashion Design. They learn by watching, not reading. You get one thing they saved: college slides, photos, notes or links from a lesson, or something they found while researching.
 
 1. Work out the main category: the one thing this is about, named specifically (e.g. "Bias binding", "Charles James", "Smocking", "Draping on the stand"), not a broad field like "Sewing" or "Fashion".
@@ -1975,7 +1977,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
 
   const videoBusy = new Set();     // upload / find ids being searched for now (or waiting their turn)
   const videoErrors = new Map();   // id -> friendly message from the last search
-  let videosRepaint = null;        // set by the open page
+  let itemsRepaint = null;        // set by the open page
   let videoChain = Promise.resolve();
   const itemsOf = (l, kind) => (kind === 'find' ? l.finds : l.entries);
 
@@ -1983,7 +1985,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
     if (!getKey() || videoBusy.has(itemId)) return;
     videoBusy.add(itemId);
     videoErrors.delete(itemId);
-    videosRepaint?.(lessonId);
+    itemsRepaint?.(lessonId);
     videoChain = videoChain.then(() => runVideos(kind, lessonId, itemId));
   }
   async function runVideos(kind, lessonId, itemId) {
@@ -2008,7 +2010,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
       videoErrors.set(itemId, askError(err));
     } finally {
       videoBusy.delete(itemId);
-      videosRepaint?.(lessonId);
+      itemsRepaint?.(lessonId);
     }
   }
   async function removeVideo(kind, lessonId, itemId, videoId) {
@@ -2016,7 +2018,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
       const it = itemsOf(x, kind).find((y) => y.id === itemId);
       if (it) it.videos = (it.videos || []).filter((v) => v.id !== videoId);
     });
-    videosRepaint?.(lessonId);
+    itemsRepaint?.(lessonId);
   }
 
   // The row of videos under an upload or a find, with a button to find (more).
@@ -2057,7 +2059,120 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
     if (!getKey() || !left.length) return '';
     return `<button type="button" data-ytall="${kind}" data-lesson="${l.id}">▶ Find YouTube videos for ${left.length === items.length ? 'all' : `the other ${left.length}`}</button>`;
   }
+  /* ---------- Ask about one upload or find ----------
+   * Every upload and research find has its own questions: qa: [{ id, q, a, created }].
+   * OpenAI answers from that item alone (its notes, slides, photos, card and videos), with the
+   * earlier questions on it, so follow-ups make sense. The answer streams in without repainting. */
+  const ITEM_ASK_SYSTEM = `You are a patient tutor for a fashion design student at the British Academy of Fashion Design. They are asking about one thing they saved in their study app: college slides, photos, notes or links from a lesson, or something they found while researching. It is attached first, with the YouTube videos the app found for it.
+
+- Answer their real question first, in one or two sentences. Then the why, in practical terms.
+- They learn by seeing, not reading: keep it short (a few short sentences or bullets), say what their hands actually do, step by step for anything practical, and describe what it looks like.
+- Base the answer on what they saved. Say which part you mean ("on your second slide…", "in your photo…"). If the material doesn't cover it, say so, then answer from good, standard fashion and sewing practice and say that's what you're doing.
+- If one of the attached videos shows the answer, name it by its title and say what to watch for.
+- The first time you use a technical term, explain it once in plain words.
+- If the answer depends on their tutor, brief, fabric or machine, or you're not sure, say so rather than guess.
+- Warm and clear, no forced cheer, no emoji.`;
+
+  const askLive = new Map();    // item id -> { q, text } while an answer streams in
+  const askErrors = new Map();  // item id -> friendly message
+  const askDrafts = new Map();  // item id -> half-typed question, kept across repaints
+  const askOpen = new Set();    // item ids whose Ask box is open
+
+  // Call at the start of a repaint; call what it returns after, to put the cursor back.
+  function keepAskFocus() {
+    const el = document.activeElement;
+    const id = el?.dataset?.askq;
+    if (!id) return () => {};
+    const [a, b] = [el.selectionStart, el.selectionEnd];
+    return () => {
+      const t = document.querySelector(`[data-askq="${id}"]`);
+      if (t && !t.disabled) { t.focus(); t.setSelectionRange(a, b); }
+    };
+  }
+
+  function askHtml(kind, item, lessonId) {
+    const qa = item.qa || [];
+    const live = askLive.get(item.id);
+    const err = askErrors.get(item.id);
+    const at = `data-kind="${kind}" data-item="${item.id}" data-lesson="${lessonId}"`;
+    const open = askOpen.has(item.id) || live;
+    return `<details class="ask-box" ${at}${open ? ' open' : ''}>
+      <summary>💬 Ask about this${qa.length ? ` (${qa.length})` : ''}</summary>
+      ${qa.map((x) => `<div class="qa">
+        <p class="qa-q"><span class="qa-tag">You asked</span> ${esc(x.q)}</p>
+        <div class="qa-a"><span class="ai-label">AI answer</span>${fmt(x.a)}</div>
+        <button type="button" class="link small" ${at} data-askdel="${x.id}">Delete</button></div>`).join('')}
+      ${live ? `<div class="qa"><p class="qa-q"><span class="qa-tag">You asked</span> ${esc(live.q)}</p>
+        <div class="qa-a" id="ask-live-${item.id}"><span class="ai-label">AI answer</span>${live.text ? fmt(live.text) : '<p class="muted">Thinking…</p>'}</div></div>` : ''}
+      ${err && !live ? `<p class="small muted">${err}</p>` : ''}
+      <textarea rows="2" ${at} data-askq="${item.id}" placeholder="${kind === 'find' ? 'e.g. How would I use this in my project?' : 'e.g. What does this slide mean? How do I do this step?'}"${live ? ' disabled' : ''}>${esc(askDrafts.get(item.id) || '')}</textarea>
+      <div class="row"><button type="button" class="primary" ${at} data-askgo${live ? ' disabled' : ''}>Ask</button>
+        <span class="small muted">${getKey() ? '⌘↵ to ask' : 'Add your OpenAI key in <a href="#/settings">Settings</a> to ask.'}</span></div>
+    </details>`;
+  }
+
+  async function askItem(kind, lessonId, itemId, q) {
+    if (!getKey()) { location.hash = '#/settings'; return; }
+    const raw = await db.get('lessons', lessonId);
+    const l = raw && normLesson(raw);
+    const item = l && itemsOf(l, kind).find((x) => x.id === itemId);
+    if (!item || askLive.has(itemId)) return;
+    askLive.set(itemId, { q, text: '' });
+    askErrors.delete(itemId);
+    askDrafts.delete(itemId);
+    askOpen.add(itemId);
+    itemsRepaint?.(lessonId);
+    try {
+      const vids = (item.videos || []).map((v) => `- "${v.title}"${v.author ? ` by ${v.author}` : ''}${v.topic ? ` (${v.topic})` : ''}${v.why ? `: ${v.why}` : ''}`);
+      const first = [...await videoSubject(kind, l, item),
+        { type: 'text', text: vids.length ? `YouTube videos the app found for this:\n${vids.join('\n')}` : 'No videos found for this yet.' }];
+      const history = (item.qa || []).flatMap((x) => [{ role: 'user', content: x.q }, { role: 'assistant', content: x.a }]);
+      const a = await aiStream({ system: ITEM_ASK_SYSTEM, maxTokens: 8000,
+        messages: [{ role: 'user', content: [...first, { type: 'text', text: 'That is what I saved. My questions about it follow.' }] },
+          { role: 'assistant', content: 'Got it. What would you like to know?' }, ...history, { role: 'user', content: q }],
+        onText: (t) => {
+          askLive.get(itemId).text = t;
+          const el = document.getElementById(`ask-live-${itemId}`);
+          if (el) el.innerHTML = `<span class="ai-label">AI answer</span>${fmt(t)}`;
+        } });
+      await updateLesson(lessonId, (x) => {
+        const it = itemsOf(x, kind).find((y) => y.id === itemId);
+        if (it) it.qa = [...(it.qa || []), { id: uid(), q, a, created: Date.now() }];
+      });
+    } catch (err) {
+      console.error(err);
+      askErrors.set(itemId, askError(err));
+      askDrafts.set(itemId, q); // give the question back so it can be sent again
+    } finally {
+      askLive.delete(itemId);
+      itemsRepaint?.(lessonId);
+    }
+  }
+
+  function wireAsk() {
+    $$('.ask-box').forEach((d) => { d.ontoggle = () => { (d.open ? askOpen.add(d.dataset.item) : askOpen.delete(d.dataset.item)); }; });
+    $$('[data-askq]').forEach((t) => {
+      t.oninput = () => askDrafts.set(t.dataset.askq, t.value);
+      t.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); t.closest('.ask-box').querySelector('[data-askgo]').click(); } };
+    });
+    $$('[data-askgo]').forEach((b) => { b.onclick = () => {
+      const t = b.closest('.ask-box').querySelector('[data-askq]');
+      const q = t.value.trim();
+      if (!q) return t.focus();
+      askItem(b.dataset.kind, b.dataset.lesson, b.dataset.item, q);
+    }; });
+    $$('[data-askdel]').forEach((b) => { b.onclick = async () => {
+      if (!confirm('Delete this question and its answer? This can\'t be undone.')) return;
+      await updateLesson(b.dataset.lesson, (x) => {
+        const it = itemsOf(x, b.dataset.kind).find((y) => y.id === b.dataset.item);
+        if (it) it.qa = (it.qa || []).filter((q) => q.id !== b.dataset.askdel);
+      });
+      itemsRepaint?.(b.dataset.lesson);
+    }; });
+  }
+
   function wireVideos() {
+    wireAsk();
     $$('[data-ytfind]').forEach((b) => { b.onclick = () => queueVideos(b.dataset.yt, b.dataset.lesson, b.dataset.item); });
     $$('[data-ytdel]').forEach((b) => { b.onclick = () => removeVideo(b.dataset.yt, b.dataset.lesson, b.dataset.item, b.dataset.ytdel); });
     $$('[data-ytall]').forEach((b) => { b.onclick = async () => {
@@ -2124,6 +2239,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
       ${f.why ? `<p class="find-why small">${esc(f.why)}</p>` : ''}
       ${link}
       ${videosHtml('find', f, l.id)}
+      ${askHtml('find', f, l.id)}
       ${(f.tags || []).length ? `<div class="chips">${f.tags.map((t) => `<button type="button" class="chip find-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
       ${links.length || (f.techniques || []).length ? `<div class="find-links small"><span class="muted">Connects to</span>
         ${(f.techniques || []).filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join('')}
@@ -2265,6 +2381,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
   const boardFilter = { tag: '', q: '', stage: '' };
   async function viewFindsBoard() {
     const paint = async () => {
+      const restoreAsk = keepAskFocus();
       const index = await findIndex();
       const all = [...index.values()].sort((a, b) => b.f.created - a.f.created);
       all.forEach(({ f, l }) => { if (f.status === 'filing' && !filing.has(f.id) && getKey()) fileFind(l.id, f.id); });
@@ -2307,10 +2424,11 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
       $('#t-new').onclick = make;
       $('#t-name').onkeydown = (e) => { if (e.key === 'Enter') make(); };
       wireFindCards(boardFilter, paint);
+      restoreAsk();
     };
     findsChanged = () => paint();
-    videosRepaint = () => paint();
-    cleanups.push(() => { findsChanged = null; videosRepaint = null; });
+    itemsRepaint = () => paint();
+    cleanups.push(() => { findsChanged = null; itemsRepaint = null; });
     await paint();
   }
 
@@ -2326,6 +2444,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
     const paint = async () => {
       const draft = $('#f-raw')?.value; // keep a half-typed find across repaints
       const typing = document.activeElement?.id === 'f-raw';
+      const restoreAsk = keepAskFocus();
       app.innerHTML = `
         <p class="small"><a href="#/finds">← Research board</a></p>
         <div class="row spread">
@@ -2338,6 +2457,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
       $('.books-box').ontoggle = (e) => { booksOpen = e.target.open; };
       if (draft && $('#f-raw')) $('#f-raw').value = draft;
       if (typing) $('#f-raw')?.focus();
+      restoreAsk();
       wireResearch(l, state, paint);
       $('#t-rename').onclick = async () => {
         const title = prompt('Topic name', l.title)?.trim();
@@ -2354,12 +2474,12 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic} | Title: ${v.title} | Chann
       if (pendingFocus) { const f = pendingFocus; pendingFocus = null; setTimeout(() => flashFind(f), 50); }
     };
     findsChanged = (lessonId, finds) => { if (lessonId === l.id) { l.finds = finds; paint(); } };
-    videosRepaint = async (lessonId) => {
+    itemsRepaint = async (lessonId) => {
       if (lessonId !== l.id) return;
       const fresh = await db.get('lessons', l.id);
       if (fresh) { l.finds = normLesson(fresh).finds; paint(); }
     };
-    cleanups.push(() => { findsChanged = null; videosRepaint = null; });
+    cleanups.push(() => { findsChanged = null; itemsRepaint = null; });
     resumeFiling(l);
     await paint();
   }

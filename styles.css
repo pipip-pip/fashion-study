@@ -618,3 +618,11 @@ mark { background: color-mix(in srgb, var(--progress) 30%, transparent); color: 
 .yt .yt-topic { font-family: var(--sans); font-size: 0.8rem; font-weight: 600; color: var(--ink); }
 .yt-sub .yt-topic { font-weight: 500; color: var(--muted); }
 .yt-badge { font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--card); background: var(--accent); padding: 2px 6px; border-radius: 3px; margin-right: 4px; }
+
+/* Ask about one upload or find */
+.ask-box { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 6px; }
+.ask-box > summary { cursor: pointer; font-family: var(--sans); font-size: 0.8rem; font-weight: 600; color: var(--accent); padding: 4px 0; }
+.ask-box[open] > summary { margin-bottom: 8px; }
+.ask-box textarea { min-height: 0; font-size: 0.92rem; }
+.ask-box .row { margin-top: 6px; gap: 10px; align-items: center; }
+.ask-box .qa-a { font-size: 0.9rem; }
