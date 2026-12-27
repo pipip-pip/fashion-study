@@ -613,3 +613,8 @@ mark { background: color-mix(in srgb, var(--progress) 30%, transparent); color: 
 .yt-x { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 50%; border: 0; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12px; line-height: 1; cursor: pointer; opacity: 0; }
 .yt-item:hover .yt-x, .yt-x:focus-visible { opacity: 1; }
 @media (hover: none) { .yt-x { opacity: 1; } }
+.yt-group { display: flex; flex-direction: column; gap: 4px; }
+.yt-sub { padding-left: 12px; border-left: 2px solid var(--line); }
+.yt .yt-topic { font-family: var(--sans); font-size: 0.8rem; font-weight: 600; color: var(--ink); }
+.yt-sub .yt-topic { font-weight: 500; color: var(--muted); }
+.yt-badge { font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--card); background: var(--accent); padding: 2px 6px; border-radius: 3px; margin-right: 4px; }
