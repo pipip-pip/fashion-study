@@ -120,11 +120,19 @@
   }
   // The small bar under an uploaded picture: turn left, turn right, delete. The page wires them.
   // rot / del are the attributes that say which picture (e.g. data-rot="<id>" data-i="0").
-  const picTools = (rot, del) => `<span class="pic-tools">
+  // move (optional): { attrs, first, last } adds ← → to change the picture's place in the row.
+  const picTools = (rot, del, move) => `<span class="pic-tools">
+      ${move ? `<button type="button" ${move.attrs} data-dir="-1" aria-label="Move earlier" title="Move earlier"${move.first ? ' disabled' : ''}>←</button>` : ''}
       <button type="button" ${rot} data-dir="left" aria-label="Turn left" title="Turn left">↺</button>
       <button type="button" ${rot} data-dir="right" aria-label="Turn right" title="Turn right">↻</button>
-      <button type="button" class="pic-del" ${del} aria-label="Delete this picture" title="Delete this picture">🗑</button></span>`;
+      <button type="button" class="pic-del" ${del} aria-label="Delete this picture" title="Delete this picture">🗑</button>
+      ${move ? `<button type="button" ${move.attrs} data-dir="1" aria-label="Move later" title="Move later"${move.last ? ' disabled' : ''}>→</button>` : ''}</span>`;
   const thumbOf = async (blob) => (await toCanvas(blob, 480)).toDataURL('image/jpeg', 0.8);
+  // A thumbnail plus its shape (width ÷ height), so pictures can be laid out at their own proportions.
+  const thumbShape = async (blob) => {
+    const c = await toCanvas(blob, 480);
+    return { src: c.toDataURL('image/jpeg', 0.8), ar: Math.min(3, Math.max(0.33, c.width / c.height || 1)) };
+  };
 
   /* ---------- Router ---------- */
 
@@ -1119,7 +1127,7 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
     return { ...f, mainTag: main, tags: tags.filter((t) => t !== main) };
   }
   const allLessons = async () => (await db.all('lessons')).map(normLesson);
-  const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url, ...(e.links || []), ...(e.pdfs || []).map((p) => p.name)].filter(Boolean).join(' ');
+  const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url, ...(e.photoLabels || []).filter(Boolean), ...(e.links || []), ...(e.pdfs || []).map((p) => p.name)].filter(Boolean).join(' ');
 
   async function viewCourse() {
     const lessons = (await allLessons()).filter((l) => !l.topic).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0));
@@ -1418,27 +1426,153 @@ Write my textbook page for this lesson.` });
     resumeFiling(l);
     recheckOld(l);
 
-    const linkLine = (u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(u))} ↗</a>`;
-    const entryView = async (e) => {
+    /* One class note card, laid out like a magazine page: a numbered header rule; what came from
+     * class large in the main column; its tags in a narrow side column like a credits list; the
+     * YouTube videos smaller underneath as a "Watch" strip; then the Ask box. */
+    /* A note's pictures. Each can belong to a sample (a row) and be one kind of shot (a column):
+     *   e.photoMeta[i] = { s: sample number from 0, r: 'whole' | 'close' | 'setting' | 'other' }
+     *   e.sampleNames[s] = what that sample was, e.g. "stitch length 4"
+     * Arranged notes show a table: one row per sample, one column per kind of shot, so the same kind
+     * of shot lines up down a column. Notes not arranged yet show their pictures in a plain row. */
+    const ROLES = [['whole', 'Whole outcome'], ['close', 'Close-up'], ['setting', 'Machine setting'], ['other', 'Other']];
+    const roleName = (r) => (ROLES.find((x) => x[0] === r) || ROLES[3])[1];
+    const metaOf = (e, i) => (e.photoMeta || [])[i] || null;
+    const sampleName = (e, k) => (e.sampleNames || [])[k] || '';
+    const sampleTitle = (e, k) => sampleName(e, k) || `Sample ${String(k + 1).padStart(2, '0')}`;
+    const arranged = (e) => e.kind === 'upload' && (e.photoMeta || []).some(Boolean);
+    const picsOf = (e) => (e.kind === 'upload' ? (e.photos || []).map((blob, i) => {
+      const m = metaOf(e, i);
+      return { blob, i, label: (e.photoLabels || [])[i] || (m ? `${sampleTitle(e, m.s)} · ${roleName(m.r)}` : '') };
+    }) : e.kind === 'photo' ? [{ blob: e.blob, i: 0, label: e.caption || '' }] : []);
+    // First guess when arranging: taken in threes, in order (whole, close-up, setting).
+    const guessMeta = (n) => Array.from({ length: n }, (_, i) => ({ s: Math.floor(i / 3), r: ['whole', 'close', 'setting'][i % 3] }));
+    const arranging = new Set(); // note ids with the Arrange panel open
+
+    const thumbBtn = async (e, i, cls = '') => `<button type="button" class="lesson-pic${cls}" data-zoom="${e.id}" data-i="${i}"><img src="${await thumbOf(e.photos ? e.photos[i] : e.blob)}" alt=""></button>`;
+    const smallTools = (e, i) => picTools(`data-rot="${e.id}" data-i="${i}"`, `data-pdel="${e.id}" data-i="${i}"`);
+
+    // Plain row (not arranged yet): numbered, each with a label, ← → to reorder.
+    const contactSheet = async (e) => {
+      const pics = picsOf(e);
+      const frames = await Promise.all(pics.map(async (x) => {
+        const t = await thumbShape(x.blob);
+        return `<figure class="frame" style="--ar:${t.ar.toFixed(3)}">
+          <button type="button" class="lesson-pic" data-zoom="${e.id}" data-i="${x.i}"><img src="${t.src}" alt=""></button>
+          <figcaption><span class="frame-no">${String(x.i + 1).padStart(2, '0')}</span>
+            <input type="text" class="frame-label" data-plabel="${e.id}" data-i="${x.i}" value="${esc((e.photoLabels || [])[x.i] || (e.kind === 'photo' ? x.label : ''))}" placeholder="Add a label…" maxlength="80" aria-label="Label for picture ${x.i + 1}"></figcaption>
+          ${picTools(`data-rot="${e.id}" data-i="${x.i}"`, `data-pdel="${e.id}" data-i="${x.i}"`,
+            e.kind === 'upload' && pics.length > 1 ? { attrs: `data-pmove="${e.id}" data-i="${x.i}"`, first: x.i === 0, last: x.i === pics.length - 1 } : null)}
+        </figure>`;
+      }));
+      return `<div class="contact rows${pics.length === 1 ? ' one' : ''}">${frames.join('')}</div>`;
+    };
+
+    // The sample table: rows = samples, columns = kinds of shot. Column and row headings open Compare.
+    const sampleBoard = async (e) => {
+      const metas = (e.photos || []).map((_, i) => metaOf(e, i));
+      const roles = ROLES.filter(([r]) => metas.some((m) => m?.r === r));
+      const samples = [...new Set(metas.filter(Boolean).map((m) => m.s))].sort((a, b) => a - b);
+      const loose = metas.map((m, i) => (m ? -1 : i)).filter((i) => i >= 0);
+      const cell = async (k, r) => {
+        const idx = metas.map((m, i) => (m && m.s === k && m.r === r ? i : -1)).filter((i) => i >= 0);
+        if (!idx.length) return '<div class="sb-cell sb-empty" aria-label="No picture">—</div>';
+        return `<div class="sb-cell">${(await Promise.all(idx.map(async (i) => `<div class="sb-pic">${await thumbBtn(e, i)}${smallTools(e, i)}</div>`))).join('')}</div>`;
+      };
+      const rows = await Promise.all(samples.map(async (k) => `<div class="sb-row">
+          <div class="sb-rowhead"><span class="sb-no">${String(k + 1).padStart(2, '0')}</span>
+            <input type="text" class="frame-label sb-name" data-sname="${e.id}" data-s="${k}" value="${esc(sampleName(e, k))}" placeholder="What was different? e.g. stitch 4" maxlength="60" aria-label="Sample ${k + 1}">
+            <button type="button" class="link small" data-cmpset="${e.id}" data-row="${k}">Compare row</button></div>
+          ${(await Promise.all(roles.map(([r]) => cell(k, r)))).join('')}</div>`));
+      return `<div class="sample-board" style="--cols:${roles.length}">
+          <div class="sb-row sb-headrow"><div class="sb-rowhead"><span class="part-label">Sample</span></div>
+            ${roles.map(([r, name]) => `<button type="button" class="sb-colhead" data-cmpset="${e.id}" data-col="${r}" title="Compare every ${name.toLowerCase()} side by side">${name} <span aria-hidden="true">◫</span></button>`).join('')}</div>
+          ${rows.join('')}
+        </div>
+        ${loose.length ? `<p class="small muted sb-loose">${loose.length} picture${loose.length > 1 ? 's' : ''} not sorted yet. Use Arrange to place ${loose.length > 1 ? 'them' : 'it'}.</p>
+          <div class="contact">${(await Promise.all(loose.map(async (i) => `<figure class="frame">${await thumbBtn(e, i)}${smallTools(e, i)}</figure>`))).join('')}</div>` : ''}`;
+    };
+
+    // Arrange: for each picture, which sample and what kind of shot.
+    const arrangePanel = async (e) => {
+      const metas = (e.photos || []).map((_, i) => metaOf(e, i));
+      const guessed = !arranged(e);
+      const meta = guessed ? guessMeta(e.photos.length) : metas.map((m) => m || { s: 0, r: 'other' });
+      const nSamples = Math.max(...meta.map((m) => m.s)) + 2; // one more for a new sample
+      const items = await Promise.all(e.photos.map(async (_, i) => `<figure class="ar-item">
+          <img src="${await thumbOf(e.photos[i])}" alt="">
+          <label class="small">Sample<select data-arr="${e.id}" data-i="${i}" data-field="s">
+            ${Array.from({ length: nSamples }, (_, k) => `<option value="${k}"${meta[i].s === k ? ' selected' : ''}>${k === nSamples - 1 ? `New (${String(k + 1).padStart(2, '0')})` : `${String(k + 1).padStart(2, '0')}${sampleName(e, k) ? ` · ${esc(sampleName(e, k))}` : ''}`}</option>`).join('')}</select></label>
+          <label class="small">Shot<select data-arr="${e.id}" data-i="${i}" data-field="r">
+            ${ROLES.map(([r, name]) => `<option value="${r}"${meta[i].r === r ? ' selected' : ''}>${name}</option>`).join('')}</select></label>
+        </figure>`));
+      return `<div class="arrange">
+        <p class="part-label">Arrange pictures</p>
+        <p class="small">${guessed ? 'First guess: your pictures taken in threes, in order (whole outcome, close-up, machine setting). Fix any that are wrong.' : 'Choose the sample and kind of shot for each picture.'}</p>
+        <div class="ar-grid">${items.join('')}</div>
+        <div class="row"><button type="button" class="primary" data-arrsave="${e.id}">Save arrangement</button>
+          <button type="button" data-arrcancel="${e.id}">Cancel</button>
+          ${guessed ? '' : `<button type="button" class="link small" data-arrclear="${e.id}">Show as a plain row again</button>`}</div></div>`;
+    };
+
+    /* PDFs and links as small cards: a PDF shows a paper-like tile with its name; a YouTube link shows
+     * its thumbnail; any other link shows the site large and the page path small. */
+    const attachHtml = (pdfs = [], links = []) => {
+      if (!pdfs.length && !links.length) return '';
+      const pdf = (p) => `<a class="att att-pdf" href="${urlFor(p.blob)}" target="_blank" rel="noopener" download="${esc(p.name)}">
+          <span class="att-icon" aria-hidden="true">PDF</span>
+          <span class="att-text"><span class="att-name">${esc(p.name.replace(/\.pdf$/i, ''))}</span><span class="att-meta">PDF · open ↗</span></span></a>`;
+      const link = (u) => {
+        const id = ytId(u);
+        let path = '';
+        try { const x = new URL(u); path = decodeURIComponent(x.pathname + x.search).replace(/^\/$/, ''); } catch { /* not a URL */ }
+        return `<a class="att att-link${id ? ' att-yt' : ''}" href="${esc(u)}" target="_blank" rel="noopener noreferrer">
+          ${id ? `<span class="att-thumb"><img src="https://i.ytimg.com/vi/${id}/mqdefault.jpg" alt="" loading="lazy"><span class="yt-play" aria-hidden="true">▶</span></span>`
+            : `<span class="att-icon" aria-hidden="true">↗</span>`}
+          <span class="att-text"><span class="att-name">${esc(id ? 'YouTube video' : siteOf(u))}</span><span class="att-meta">${esc(id ? 'youtube.com' : path || 'open link')}</span></span></a>`;
+      };
+      return `<div class="attach"><p class="part-label">Files &amp; links</p>
+        <div class="att-grid">${pdfs.map(pdf).join('')}${links.map(link).join('')}</div></div>`;
+    };
+
+    const picturesHtml = async (e) => {
+      const pics = picsOf(e);
+      if (!pics.length) return '';
+      if (arranging.has(e.id)) return arrangePanel(e);
+      const many = e.kind === 'upload' && pics.length > 1;
+      return `${arranged(e) ? await sampleBoard(e) : await contactSheet(e)}
+        ${many ? `<div class="row pics-actions">
+          <button type="button" data-arrange="${e.id}">${arranged(e) ? '⊞ Arrange' : '⊞ Arrange as samples (whole · close-up · setting)'}</button>
+          <button type="button" data-compare="${e.id}">◫ Compare side by side</button></div>` : ''}`;
+    };
+
+    /* One class note: a numbered header with its tags in one slim line, then three plain sections:
+     * What I did (pictures, notes, files) · Explore further (YouTube) · Questions (always open). */
+    const entryView = async (e, n) => {
       const pool = [...l.entries.flatMap(tagsOf), ...l.finds.flatMap(tagsOf)];
-      const actions = `${tagsHtml(e, l, pool, 'entry')}${videosHtml('entry', e, l.id)}${askHtml('entry', e, l.id)}<div class="entry-actions small">
-        ${e.kind === 'upload' ? `<button type="button" class="link" data-edit="${e.id}">Edit</button>` : ''}
-        <button type="button" class="link" data-del="${e.id}">Delete</button></div>`;
-      const when = `<span class="small muted">${new Date(e.created).toLocaleDateString()}</span>`;
+      const head = `<header class="note-head">
+        <span class="note-no">N° ${String(n).padStart(2, '0')}</span>
+        <span class="note-date">${new Date(e.created).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}</span>
+        <span class="entry-actions small">${e.kind === 'upload' ? `<button type="button" class="link" data-edit="${e.id}">Edit</button>` : ''}
+        <button type="button" class="link" data-del="${e.id}">Delete</button></span></header>
+        <div class="note-tagline">${tagsHtml(e, l, pool, 'entry')}</div>`;
+      const text = (t) => (t ? `<p class="notes note-text${t.length > 70 ? ' lede' : ''}">${esc(t)}</p>` : '');
+      let content = '';
       if (e.kind === 'upload') {
-        const pics = await Promise.all((e.photos || []).map(async (b, i) =>
-          `<span class="pic-wrap"><button type="button" class="lesson-pic" data-zoom="${e.id}" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>${picTools(`data-rot="${e.id}" data-i="${i}"`, `data-pdel="${e.id}" data-i="${i}"`)}</span>`));
-        return `${when}${pics.length ? `<div class="upload-pics">${pics.join('')}</div>` : ''}
-          ${(e.pdfs || []).length ? `<ul class="upload-links">${e.pdfs.map((p) => `<li><a href="${urlFor(p.blob)}" target="_blank" rel="noopener">📄 ${esc(p.name)}</a></li>`).join('')}</ul>` : ''}
-          ${e.text ? `<p class="notes">${esc(e.text)}</p>` : ''}
-          ${(e.links || []).length ? `<ul class="upload-links">${e.links.map((u) => `<li>${linkLine(u)}</li>`).join('')}</ul>` : ''}${actions}`;
-      }
-      if (e.kind === 'note') return `${when}${e.title ? `<h3>${esc(e.title)}</h3>` : ''}<p class="notes">${esc(e.text)}</p>${actions}`;
-      if (e.kind === 'photo') return `${when}<div class="upload-pics"><span class="pic-wrap"><button type="button" class="lesson-pic" data-zoom="${e.id}"><img src="${await thumbOf(e.blob)}" alt=""></button>${picTools(`data-rot="${e.id}"`, `data-pdel="${e.id}"`)}</span></div>
-        ${e.caption ? `<p>${esc(e.caption)}</p>` : ''}${actions}`;
-      if (e.kind === 'file') return `${when}<p><a href="${urlFor(e.blob)}" target="_blank" rel="noopener" download="${esc(e.name)}">📄 ${esc(e.name)}</a></p>${actions}`;
-      if (e.kind === 'link') return `${when}<p>${linkLine(e.url)}</p>${actions}`;
-      return `${when}<p>To practise: ${esc(e.text)}</p>${actions}`;
+        content = `${text(e.text)}
+          ${await picturesHtml(e)}
+          ${attachHtml(e.pdfs, e.links)}`;
+      } else if (e.kind === 'note') content = `${e.title ? `<h3 class="note-title">${esc(e.title)}</h3>` : ''}${text(e.text)}`;
+      else if (e.kind === 'photo') content = await picturesHtml(e);
+      else if (e.kind === 'file') content = attachHtml([{ name: e.name, blob: e.blob }]);
+      else if (e.kind === 'link') content = attachHtml([], [e.url]);
+      else content = text(`To practise: ${e.text}`);
+      const videos = videosHtml('entry', e, l.id);
+      const section = (cls, no, title, sub, html) => `<section class="note-sec ${cls}">
+          <h3 class="sec-title"><span class="sec-no">${no}</span>${title}${sub ? ` <span class="sec-sub">${sub}</span>` : ''}</h3>${html}</section>`;
+      return `${head}
+        ${section('sec-did', 'i', 'What I did', '', content)}
+        ${videos.trim() ? section('sec-explore', 'ii', 'Explore further', 'on YouTube', videos) : ''}
+        ${section('sec-ask', videos.trim() ? 'iii' : 'ii', 'Questions', 'answered by AI from this note', askHtml('entry', e, l.id, { always: true }))}`;
     };
 
     // One form for everything: photos, links and a note together.
@@ -1457,6 +1591,82 @@ Write my textbook page for this lesson.` });
         <div class="row" style="margin-top:10px"><button type="button" class="primary" id="u-save">${e.id ? 'Save' : 'Add to lesson'}</button>
         <button type="button" id="u-cancel">Cancel</button></div></div>`;
 
+    // Typing a label saves it when you leave the box or press Enter; no repaint, so typing isn't interrupted.
+    async function setLabel(entryId, i, value) {
+      const e = l.entries.find((x) => x.id === entryId);
+      if (!e) return;
+      const v = value.trim().slice(0, 80);
+      if (e.kind === 'photo') e.caption = v;
+      else {
+        e.photoLabels = (e.photos || []).map((_, k) => (e.photoLabels || [])[k] || '');
+        e.photoLabels[i] = v;
+      }
+      await save();
+    }
+    function wirePicLabels(root = document) {
+      $$('[data-plabel]', root).forEach((box) => {
+        box.onchange = () => setLabel(box.dataset.plabel, Number(box.dataset.i), box.value);
+        box.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); box.blur(); } };
+      });
+    }
+
+    /* Compare: chosen pictures side by side at the same height, with their numbers and labels,
+     * and a tray of every picture in the lesson to add or take away. */
+    const cmp = { keys: [] }; // "entryId:i"
+    function openCompare(entryId, keys) {
+      const all = byAge(l.entries).flatMap((e, n) => picsOf(e).map((x) => ({ ...x, e, n: n + 1, key: `${e.id}:${x.i}` })));
+      if (keys) cmp.keys = keys.slice(0, 6);
+      else if (entryId) cmp.keys = all.filter((x) => x.e.id === entryId).map((x) => x.key);
+      else if (!cmp.keys.some((k) => all.some((x) => x.key === k))) {
+        const latest = [...all].reverse().find((x) => picsOf(x.e).length > 1)?.e;
+        cmp.keys = (latest ? all.filter((x) => x.e === latest) : all.slice(-3)).map((x) => x.key);
+      }
+      let dlg = $('#compare');
+      if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'compare';
+        document.body.append(dlg);
+      }
+      const no = (x) => `N° ${String(x.n).padStart(2, '0')} · ${String(x.i + 1).padStart(2, '0')}`;
+      const draw = () => {
+        const shown = cmp.keys.map((k) => all.find((x) => x.key === k)).filter(Boolean);
+        const groups = [...new Set(all.map((x) => x.e))].map((e) => all.filter((x) => x.e === e));
+        dlg.innerHTML = `<div class="cmp">
+          <header class="cmp-head">
+            <div><p class="part-label">Compare</p><h2 class="cmp-title">${shown.length ? `${shown.length} picture${shown.length > 1 ? 's' : ''}, side by side` : 'Pick pictures to compare'}</h2></div>
+            <button type="button" class="cmp-close" aria-label="Close">Close ✕</button></header>
+          <div class="cmp-stage" style="--n:${Math.max(shown.length, 1)}">
+            ${shown.map((x) => `<figure class="cmp-col">
+              <div class="cmp-img"><img src="${urlFor(x.blob)}" alt="${esc(x.label || no(x))}"></div>
+              <figcaption><span class="cmp-no">${no(x)}</span>
+                <input type="text" class="frame-label cmp-label" data-plabel="${x.e.id}" data-i="${x.i}" value="${esc(x.label)}" placeholder="Add a label…" maxlength="80" aria-label="Label for ${no(x)}"></figcaption>
+              <button type="button" class="cmp-remove" data-cmpkey="${x.key}" aria-label="Take out of the comparison" title="Take out">✕</button>
+            </figure>`).join('') || '<p class="cmp-empty">Tap pictures below to put them side by side.</p>'}
+          </div>
+          <div class="cmp-tray">
+            <p class="part-label">Every picture in this lesson. Tap to add or take out (up to 6)</p>
+            <div class="cmp-groups">${groups.map((g) => `<div class="cmp-group"><span class="cmp-gno">N° ${String(g[0].n).padStart(2, '0')}</span>
+              ${g.map((x) => `<button type="button" class="cmp-thumb" data-cmpkey="${x.key}" aria-pressed="${cmp.keys.includes(x.key)}" title="${esc(x.label || no(x))}">
+                <img src="${urlFor(x.blob)}" alt=""><span>${String(x.i + 1).padStart(2, '0')}</span></button>`).join('')}</div>`).join('')}</div>
+          </div></div>`;
+        $('.cmp-close', dlg).onclick = () => dlg.close();
+        $$('[data-cmpkey]', dlg).forEach((b) => { b.onclick = () => {
+          const k = b.dataset.cmpkey;
+          cmp.keys = cmp.keys.includes(k) ? cmp.keys.filter((x) => x !== k) : [...cmp.keys, k].slice(-6);
+          draw();
+        }; });
+        wirePicLabels(dlg);
+        $$('[data-plabel]', dlg).forEach((box) => { const set = box.onchange; box.onchange = async () => {
+          await set();
+          const x = all.find((y) => y.key === `${box.dataset.plabel}:${box.dataset.i}`);
+          if (x) x.label = box.value.trim();
+        }; });
+      };
+      draw();
+      dlg.onclose = () => paint(); // labels typed in the comparison show on the cards
+      if (!dlg.open) dlg.showModal();
+    }
+
     const textbookHtml = async () => {
       const photoUrls = await Promise.all(lessonPhotos(l).map(thumbOf));
       if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, photoUrls, { refs: writingRefs, bookUrls: writingUrls }) || `<p class="muted">OpenAI is reading your uploads and looking through your books' pictures…</p>`}</div>`;
@@ -1472,8 +1682,8 @@ Write my textbook page for this lesson.` });
       const typing = document.activeElement?.id === 'f-raw';
       const restoreAsk = keepAskFocus();
       const sorted = [...l.entries].sort((a, b) => b.created - a.created);
-      const cards = await Promise.all(sorted.map(async (e) => (editing === e.id
-        ? uploadForm(e) : `<div class="entry">${await entryView(e)}</div>`)));
+      const cards = await Promise.all(sorted.map(async (e, i) => (editing === e.id
+        ? uploadForm(e) : `<article class="note-card">${await entryView(e, sorted.length - i)}</article>`)));
       const stale = l.textbook && l.textbook.stamp !== materialStamp(l);
       const canWrite = l.entries.length && writing === null;
       app.innerHTML = `
@@ -1500,7 +1710,7 @@ Write my textbook page for this lesson.` });
           </div>
           ${keyHint()}
           <div id="book">${await textbookHtml()}</div>` : `
-          ${editing === 'new' ? `<div style="margin:0 0 14px">${uploadForm()}</div>` : `<div class="row" style="margin:0 0 14px"><button type="button" class="primary" id="add">+ Add slides, photos, PDFs, links or notes</button>${videosAllButton('entry', l)}</div>`}
+          ${editing === 'new' ? `<div style="margin:0 0 14px">${uploadForm()}</div>` : `<div class="row" style="margin:0 0 14px"><button type="button" class="primary" id="add">+ Add slides, photos, PDFs, links or notes</button>${lessonPhotos(l).length > 1 ? `<button type="button" data-compare="">◫ Compare pictures</button>` : ''}${videosAllButton('entry', l)}</div>`}
           <div class="entries">${cards.join('') || '<div class="empty">Nothing here yet. Add your college slides (PDF), photos of the board and your samples, assignment briefs, handouts, links and quick notes from class.</div>'}</div>`}
         </section>`;
       if (draft && $('#f-raw')) $('#f-raw').value = draft;
@@ -1534,11 +1744,69 @@ Write my textbook page for this lesson.` });
         } catch (err) { alert(`Couldn't turn that picture: ${err.message || err}`); }
         paint();
       }; });
+      wirePicLabels();
+      $$('[data-sname]').forEach((box) => {
+        box.onchange = async () => {
+          const e = l.entries.find((x) => x.id === box.dataset.sname);
+          if (!e) return;
+          e.sampleNames = [...(e.sampleNames || [])];
+          e.sampleNames[Number(box.dataset.s)] = box.value.trim().slice(0, 60);
+          await save();
+        };
+        box.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); box.blur(); } };
+      });
+      $$('[data-arrange]').forEach((b) => { b.onclick = () => { arranging.add(b.dataset.arrange); paint(); }; });
+      $$('[data-arrcancel]').forEach((b) => { b.onclick = () => { arranging.delete(b.dataset.arrcancel); paint(); }; });
+      $$('[data-arrclear]').forEach((b) => { b.onclick = async () => {
+        const e = l.entries.find((x) => x.id === b.dataset.arrclear);
+        if (e) { e.photoMeta = []; await save(); }
+        arranging.delete(b.dataset.arrclear);
+        paint();
+      }; });
+      $$('[data-arrsave]').forEach((b) => { b.onclick = async () => {
+        const e = l.entries.find((x) => x.id === b.dataset.arrsave);
+        if (!e) return;
+        const meta = e.photos.map(() => ({ s: 0, r: 'other' }));
+        $$(`[data-arr="${e.id}"]`).forEach((sel) => { meta[Number(sel.dataset.i)][sel.dataset.field] = sel.dataset.field === 's' ? Number(sel.value) : sel.value; });
+        // Number the samples 01, 02… with no gaps, keeping their names.
+        const used = [...new Set(meta.map((m) => m.s))].sort((a, c) => a - c);
+        e.sampleNames = used.map((k) => (e.sampleNames || [])[k] || '');
+        e.photoMeta = meta.map((m) => ({ s: used.indexOf(m.s), r: m.r }));
+        await save();
+        arranging.delete(e.id);
+        paint();
+      }; });
+      $$('[data-cmpset]').forEach((b) => { b.onclick = () => {
+        const e = l.entries.find((x) => x.id === b.dataset.cmpset);
+        if (!e) return;
+        const idx = e.photos.map((_, i) => i).filter((i) => {
+          const m = metaOf(e, i);
+          return m && (b.dataset.col ? m.r === b.dataset.col : m.s === Number(b.dataset.row));
+        });
+        openCompare(null, idx.map((i) => `${e.id}:${i}`));
+      }; });
+      $$('[data-pmove]').forEach((b) => { b.onclick = async () => {
+        const e = l.entries.find((x) => x.id === b.dataset.pmove);
+        const i = Number(b.dataset.i);
+        const j = i + Number(b.dataset.dir);
+        if (!e || j < 0 || j >= e.photos.length) return;
+        const labels = e.photos.map((_, k) => (e.photoLabels || [])[k] || '');
+        [e.photos[i], e.photos[j]] = [e.photos[j], e.photos[i]];
+        [labels[i], labels[j]] = [labels[j], labels[i]];
+        e.photoLabels = labels;
+        e.edited = Date.now(); // the textbook page numbers pictures in this order
+        await save();
+        paint();
+      }; });
+      $$('[data-compare]').forEach((b) => { b.onclick = () => openCompare(b.dataset.compare); });
       $$('[data-pdel]').forEach((b) => { b.onclick = async () => {
         const e = l.entries.find((x) => x.id === b.dataset.pdel);
         if (!e || !confirm('Delete this picture?')) return;
         if (e.kind === 'upload') {
-          e.photos = e.photos.filter((_, i) => i !== Number(b.dataset.i));
+          const gone = Number(b.dataset.i);
+          e.photos = e.photos.filter((_, i) => i !== gone);
+          e.photoLabels = (e.photoLabels || []).filter((_, i) => i !== gone);
+          e.photoMeta = (e.photoMeta || []).filter((_, i) => i !== gone);
           e.edited = Date.now(); // the textbook page used it, so it shows as out of date
           if (!e.photos.length && !(e.pdfs || []).length && !e.text && !(e.links || []).length) l.entries = l.entries.filter((x) => x !== e);
         } else {
@@ -1582,7 +1850,7 @@ Write my textbook page for this lesson.` });
         const text = $('#u-text').value.trim();
         const links = $('#u-links').value.split(/\s+/).map((s) => s.trim()).filter(Boolean)
           .map((u) => (/^https?:\/\//i.test(u) ? u : `https://${u}`));
-        const files = [...$('#u-photos').files];
+        const files = [...$('#u-photos').files].sort((a, b) => a.lastModified - b.lastModified); // in the order they were taken
         const pdfFiles = [...$('#u-pdfs').files];
         if (editing === 'new' && !text && !links.length && !files.length && !pdfFiles.length) return $('#u-text').focus();
         const notPdf = pdfFiles.find((f) => !isPdf(f.name, f));
@@ -1601,6 +1869,7 @@ Write my textbook page for this lesson.` });
           } else {
             const e = l.entries.find((x) => x.id === editing);
             const kept = $('#u-clear')?.checked ? [] : e.photos || [];
+            if ($('#u-clear')?.checked) { e.photoLabels = []; e.photoMeta = []; e.sampleNames = []; }
             const keptPdfs = $('#u-clear-pdfs')?.checked ? [] : e.pdfs || [];
             Object.assign(e, { text, links, photos: [...kept, ...photos], pdfs: [...keptPdfs, ...pdfs], edited: Date.now() });
           }
@@ -2185,10 +2454,28 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
   // A find whose main tag is no longer what its videos were found for.
   const mainMoved = (f) => Boolean((f.status === undefined || f.status === 'filed') && f.mainTag && (f.videos || []).length && cleanTag(f.videoTopics?.main) !== f.mainTag);
 
+  // Removing a video keeps it here for a moment, so an accidental tap can be undone.
+  const videoUndo = new Map(); // item id -> { v, at }: the last video removed from it
   async function removeVideo(kind, lessonId, itemId, videoId) {
     await updateLesson(lessonId, (x) => {
       const it = itemsOf(x, kind).find((y) => y.id === itemId);
-      if (it) it.videos = (it.videos || []).filter((v) => v.id !== videoId);
+      if (!it) return;
+      const at = (it.videos || []).findIndex((v) => v.id === videoId);
+      if (at < 0) return;
+      videoUndo.set(itemId, { v: it.videos[at], at });
+      it.videos = it.videos.filter((v) => v.id !== videoId);
+    });
+    itemsRepaint?.(lessonId);
+  }
+  async function undoRemoveVideo(kind, lessonId, itemId) {
+    const u = videoUndo.get(itemId);
+    videoUndo.delete(itemId);
+    if (!u) return;
+    await updateLesson(lessonId, (x) => {
+      const it = itemsOf(x, kind).find((y) => y.id === itemId);
+      if (!it || (it.videos || []).some((v) => v.id === u.v.id)) return;
+      it.videos = [...(it.videos || [])];
+      it.videos.splice(Math.min(u.at, it.videos.length), 0, u.v);
     });
     itemsRepaint?.(lessonId);
   }
@@ -2214,9 +2501,11 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
           <span class="yt-title">${esc(v.title)}</span>
           ${v.author ? `<span class="yt-by">${esc(v.author)}</span>` : ''}
           ${v.why ? `<span class="yt-why">${esc(v.why)}</span>` : ''}</a>
-        <button type="button" class="yt-x" ${at} data-ytdel="${v.id}" aria-label="Remove this video" title="Remove this video">✕</button></div>`;
+        <button type="button" class="link yt-remove" ${at} data-ytdel="${v.id}" aria-label="Remove this video: ${esc(v.title)}">Remove</button></div>`;
     const shown = [...groups].filter(([, list]) => list.length);
+    const undo = videoUndo.get(item.id);
     return `<div class="yt">
+      ${undo ? `<p class="yt-undo small" role="status">Removed “${esc(undo.v.title)}”. <button type="button" class="link" ${at} data-ytundo>Undo</button></p>` : ''}
       ${shown.map(([t, list]) => `<div class="yt-group${t && t !== main ? ' yt-sub' : ''}">
         ${t ? `<p class="yt-topic">${t === main ? `<span class="yt-badge">Main</span> ${esc(t)}` : `<span aria-hidden="true">↳</span> ${esc(t)}`}</p>` : ''}
         <div class="yt-row">${list.map(card).join('')}</div></div>`).join('')}
@@ -2263,14 +2552,16 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     };
   }
 
-  function askHtml(kind, item, lessonId) {
+  // always: shown open with no fold (class notes give it its own "Questions" heading).
+  function askHtml(kind, item, lessonId, { always = false } = {}) {
     const qa = item.qa || [];
     const live = askLive.get(item.id);
     const err = askErrors.get(item.id);
     const at = `data-kind="${kind}" data-item="${item.id}" data-lesson="${lessonId}"`;
     const open = askOpen.has(item.id) || live;
-    return `<details class="ask-box" ${at}${open ? ' open' : ''}>
-      <summary>💬 Ask about this${qa.length ? ` (${qa.length})` : ''}</summary>
+    const tag = always ? 'div' : 'details';
+    return `<${tag} class="ask-box${always ? ' ask-always' : ''}" ${at}${open && !always ? ' open' : ''}>
+      ${always ? '' : `<summary>💬 Ask about this${qa.length ? ` (${qa.length})` : ''}</summary>`}
       ${qa.map((x) => `<div class="qa">
         <p class="qa-q"><span class="qa-tag">You asked</span> ${esc(x.q)}</p>
         <div class="qa-a"><span class="ai-label">AI answer</span>${fmt(x.a)}</div>
@@ -2281,7 +2572,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
       <textarea rows="2" ${at} data-askq="${item.id}" placeholder="${kind === 'find' ? 'e.g. How would I use this in my project?' : 'e.g. What does this slide mean? How do I do this step?'}"${live ? ' disabled' : ''}>${esc(askDrafts.get(item.id) || '')}</textarea>
       <div class="row"><button type="button" class="primary" ${at} data-askgo${live ? ' disabled' : ''}>Ask</button>
         <span class="small muted">${getKey() ? '⌘↵ to ask' : 'Add your OpenAI key in <a href="#/settings">Settings</a> to ask.'}</span></div>
-    </details>`;
+    </${tag}>`;
   }
 
   async function askItem(kind, lessonId, itemId, q) {
@@ -2348,6 +2639,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     wireAsk();
     $$('[data-ytfind]').forEach((b) => { b.onclick = () => queueVideos(b.dataset.yt, b.dataset.lesson, b.dataset.item); });
     $$('[data-ytdel]').forEach((b) => { b.onclick = () => removeVideo(b.dataset.yt, b.dataset.lesson, b.dataset.item, b.dataset.ytdel); });
+    $$('[data-ytundo]').forEach((b) => { b.onclick = () => undoRemoveVideo(b.dataset.yt, b.dataset.lesson, b.dataset.item); });
     $$('[data-ytall]').forEach((b) => { b.onclick = async () => {
       const raw = await db.get('lessons', b.dataset.lesson);
       if (!raw) return;
@@ -2402,6 +2694,12 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     const chip = (t, cls, title = '') => (kind === 'find'
       ? `<button type="button" class="chip find-tag${cls}" data-tag="${esc(t)}"${title}>`
       : `<span class="chip${cls}"${title}>`) + `${cls ? '▶ ' : ''}#${esc(t)}${kind === 'find' ? '</button>' : '</span>'}`;
+    if (!tagEditing.has(f.id) && kind === 'entry') {
+      return `<div class="credit-tags">
+        ${main ? `<p class="credit-main" title="Main tag: the YouTube videos are about this">${esc(main)}</p>` : ''}
+        ${tags.length ? `<ul class="credit-list">${tags.map((t) => `<li>#${esc(t)}</li>`).join('')}</ul>` : ''}
+        <button type="button" class="link small tag-edit-btn" ${at} data-tagedit aria-label="Change tags">${main || tags.length ? '✎ Change' : '+ Add tags'}</button></div>`;
+    }
     if (!tagEditing.has(f.id)) {
       return `<div class="chips find-tags">${main ? chip(main, ' find-main', ' title="Main tag: the YouTube videos are about this"') : ''}
         ${tags.map((t) => chip(t, '')).join('')}
