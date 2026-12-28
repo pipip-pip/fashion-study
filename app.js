@@ -118,10 +118,12 @@
     return new Promise((resolve, reject) => c.toBlob(
       (b) => (b ? resolve(b) : reject(new Error('Could not turn the picture'))), type, 0.92));
   }
-  // The turn-left / turn-right buttons on a picture; the page wires them.
-  const rotButtons = (attrs) => `<span class="pic-rot">
-      <button type="button" ${attrs} data-dir="left" aria-label="Turn left" title="Turn left">↺</button>
-      <button type="button" ${attrs} data-dir="right" aria-label="Turn right" title="Turn right">↻</button></span>`;
+  // The small bar under an uploaded picture: turn left, turn right, delete. The page wires them.
+  // rot / del are the attributes that say which picture (e.g. data-rot="<id>" data-i="0").
+  const picTools = (rot, del) => `<span class="pic-tools">
+      <button type="button" ${rot} data-dir="left" aria-label="Turn left" title="Turn left">↺</button>
+      <button type="button" ${rot} data-dir="right" aria-label="Turn right" title="Turn right">↻</button>
+      <button type="button" class="pic-del" ${del} aria-label="Delete this picture" title="Delete this picture">🗑</button></span>`;
   const thumbOf = async (blob) => (await toCanvas(blob, 480)).toDataURL('image/jpeg', 0.8);
 
   /* ---------- Router ---------- */
@@ -1093,7 +1095,8 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   ];
   const sectionHead = (id) => {
     const x = LESSON_SECTIONS.find((y) => y.id === id) || LESSON_SECTIONS[0];
-    return `<header class="ln-head"><span class="ln-icon" aria-hidden="true">${x.icon}</span><div><h2>${x.name}</h2><p class="small muted">${x.head}</p></div></header>`;
+    const n = String(LESSON_SECTIONS.indexOf(x) + 1).padStart(2, '0');
+    return `<header class="ln-head"><span class="ln-num">${n}</span><h2>${x.name}</h2><p>${x.head}</p></header>`;
   };
   function normLesson(l) {
     const { notes, photos, files, todos, ...rest } = l;
@@ -1414,14 +1417,14 @@ Write my textbook page for this lesson.` });
       const when = `<span class="small muted">${new Date(e.created).toLocaleDateString()}</span>`;
       if (e.kind === 'upload') {
         const pics = await Promise.all((e.photos || []).map(async (b, i) =>
-          `<span class="pic-wrap"><button type="button" class="lesson-pic" data-zoom="${e.id}" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>${rotButtons(`data-rot="${e.id}" data-i="${i}"`)}</span>`));
+          `<span class="pic-wrap"><button type="button" class="lesson-pic" data-zoom="${e.id}" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>${picTools(`data-rot="${e.id}" data-i="${i}"`, `data-pdel="${e.id}" data-i="${i}"`)}</span>`));
         return `${when}${pics.length ? `<div class="upload-pics">${pics.join('')}</div>` : ''}
           ${(e.pdfs || []).length ? `<ul class="upload-links">${e.pdfs.map((p) => `<li><a href="${urlFor(p.blob)}" target="_blank" rel="noopener">📄 ${esc(p.name)}</a></li>`).join('')}</ul>` : ''}
           ${e.text ? `<p class="notes">${esc(e.text)}</p>` : ''}
           ${(e.links || []).length ? `<ul class="upload-links">${e.links.map((u) => `<li>${linkLine(u)}</li>`).join('')}</ul>` : ''}${actions}`;
       }
       if (e.kind === 'note') return `${when}${e.title ? `<h3>${esc(e.title)}</h3>` : ''}<p class="notes">${esc(e.text)}</p>${actions}`;
-      if (e.kind === 'photo') return `${when}<div class="upload-pics"><span class="pic-wrap"><button type="button" class="lesson-pic" data-zoom="${e.id}"><img src="${await thumbOf(e.blob)}" alt=""></button>${rotButtons(`data-rot="${e.id}"`)}</span></div>
+      if (e.kind === 'photo') return `${when}<div class="upload-pics"><span class="pic-wrap"><button type="button" class="lesson-pic" data-zoom="${e.id}"><img src="${await thumbOf(e.blob)}" alt=""></button>${picTools(`data-rot="${e.id}"`, `data-pdel="${e.id}"`)}</span></div>
         ${e.caption ? `<p>${esc(e.caption)}</p>` : ''}${actions}`;
       if (e.kind === 'file') return `${when}<p><a href="${urlFor(e.blob)}" target="_blank" rel="noopener" download="${esc(e.name)}">📄 ${esc(e.name)}</a></p>${actions}`;
       if (e.kind === 'link') return `${when}<p>${linkLine(e.url)}</p>${actions}`;
@@ -1472,10 +1475,10 @@ Write my textbook page for this lesson.` });
         <p class="muted">${esc(fmtDate(l.date))}</p>
         ${l.techniques.length ? `<p>${l.techniques.filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join(' ')}</p>` : ''}
         <nav class="lesson-nav" role="tablist" aria-label="Lesson sections">
-          ${LESSON_SECTIONS.map((x) => `<button type="button" role="tab" class="ln-tab ln-${x.id}" data-view="${x.id}" aria-selected="${tab === x.id}">
-            <span class="ln-icon" aria-hidden="true">${x.icon}</span>
-            <span class="ln-text"><span class="ln-name">${x.name}${x.count ? ` <span class="ln-count">${x.count(l)}</span>` : ''}</span>
-            <span class="ln-what">${x.what}</span></span></button>`).join('')}
+          ${LESSON_SECTIONS.map((x, i) => `<button type="button" role="tab" class="ln-tab ln-${x.id}" data-view="${x.id}" aria-selected="${tab === x.id}">
+            <span class="ln-num">${String(i + 1).padStart(2, '0')}${x.count ? `<span class="ln-count"> · ${x.count(l)}</span>` : ''}</span>
+            <span class="ln-name">${x.name}</span>
+            <span class="ln-what">${x.what}</span></button>`).join('')}
         </nav>
         <section class="ln-panel ln-${tab}" role="tabpanel">
         ${sectionHead(tab)}
@@ -1518,6 +1521,19 @@ Write my textbook page for this lesson.` });
           else e.blob = await rotateBlob(e.blob, right);
           await save();
         } catch (err) { alert(`Couldn't turn that picture: ${err.message || err}`); }
+        paint();
+      }; });
+      $$('[data-pdel]').forEach((b) => { b.onclick = async () => {
+        const e = l.entries.find((x) => x.id === b.dataset.pdel);
+        if (!e || !confirm('Delete this picture?')) return;
+        if (e.kind === 'upload') {
+          e.photos = e.photos.filter((_, i) => i !== Number(b.dataset.i));
+          e.edited = Date.now(); // the textbook page used it, so it shows as out of date
+          if (!e.photos.length && !(e.pdfs || []).length && !e.text && !(e.links || []).length) l.entries = l.entries.filter((x) => x !== e);
+        } else {
+          l.entries = l.entries.filter((x) => x !== e);
+        }
+        await save();
         paint();
       }; });
       $$('[data-zoom]').forEach((b) => { b.onclick = () => {
@@ -2339,7 +2355,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     const pics = files.filter((x) => x.kind === 'image');
     const vids = files.filter((x) => x.kind === 'video');
     const docs = files.filter((x) => x.kind === 'pdf' || x.kind === 'epub');
-    return `${pics.length ? `<div class="find-pics">${pics.map((x) => `<span class="pic-wrap"><button type="button" class="lesson-pic" data-fzoom="${f.id}" data-i="${x.i}"><img src="${urlFor(x.blob)}" alt="${esc(x.name || 'Attached picture')}"></button>${rotButtons(`data-frot="${f.id}" data-i="${x.i}"`)}</span>`).join('')}</div>` : ''}
+    return `${pics.length ? `<div class="find-pics">${pics.map((x) => `<span class="pic-wrap"><button type="button" class="lesson-pic" data-fzoom="${f.id}" data-i="${x.i}"><img src="${urlFor(x.blob)}" alt="${esc(x.name || 'Attached picture')}"></button>${picTools(`data-frot="${f.id}" data-i="${x.i}"`, `data-fpdel="${f.id}" data-i="${x.i}"`)}</span>`).join('')}</div>` : ''}
       ${vids.map((x) => `<video src="${urlFor(x.blob)}" controls preload="metadata" playsinline></video>`).join('')}
       ${docs.length ? `<ul class="upload-links small">${docs.map((x) => `<li><a href="${urlFor(x.blob)}" target="_blank" rel="noopener"${x.kind === 'epub' ? ` download="${esc(x.name || 'book.epub')}"` : ''}>${x.kind === 'epub' ? '📘' : '📄'} ${esc(x.name || x.kind.toUpperCase())}</a></li>`).join('')}</ul>` : ''}`;
   }
@@ -2557,6 +2573,13 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
         await changeFinds(me.l.id, (finds) => finds.map((f) => (f.id === me.f.id
           ? { ...f, files: f.files.map((y, i) => (i === Number(b.dataset.i) ? { ...y, blob, type: blob.type } : y)) } : f)));
       } catch (err) { alert(`Couldn't turn that picture: ${err.message || err}`); }
+      paint();
+    }; });
+    $$('[data-fpdel]').forEach((b) => { b.onclick = async () => {
+      const me = (await findIndex()).get(b.dataset.fpdel);
+      if (!me || !confirm('Delete this picture?')) return;
+      await changeFinds(me.l.id, (finds) => finds.map((f) => (f.id === me.f.id
+        ? { ...f, files: f.files.filter((_, i) => i !== Number(b.dataset.i)) } : f)));
       paint();
     }; });
     $$('[data-fzoom]').forEach((b) => { b.onclick = async () => {
