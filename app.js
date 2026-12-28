@@ -1100,7 +1100,13 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
   };
   function normLesson(l) {
     const { notes, photos, files, todos, ...rest } = l;
-    return { ...rest, techniques: l.techniques || [], entries: entriesOf(l), finds: (l.finds || []).map(withMainTag) };
+    return { ...rest, techniques: l.techniques || [], entries: entriesOf(l).map(withEntryTags), finds: (l.finds || []).map(withMainTag) };
+  }
+  // Class notes that found videos before tags existed: main tag = the video category, others = its subcategories.
+  function withEntryTags(e) {
+    if (e.mainTag !== undefined || !e.videoTopics?.main) return e;
+    const mainTag = cleanTag(e.videoTopics.main);
+    return { ...e, mainTag, tags: [...new Set((e.videoTopics.subs || []).map(cleanTag))].filter((t) => t && t !== mainTag) };
   }
   // Tags on a find: one main tag (f.mainTag, what its YouTube videos are about) and other tags (f.tags).
   function cleanTag(t) { return String(t || '').trim().replace(/^#+/, '').replace(/\s+/g, ' ').toLowerCase().slice(0, 40); }
@@ -1379,7 +1385,10 @@ Write my textbook page for this lesson.` });
     l = await restoreUploads(l);
     let editing = null;  // entry id being edited, or 'new'
     let writing = null;  // streamed textbook text while OpenAI is writing
-    let tab = focus ? 'research' : l.textbook ? 'book' : 'uploads';
+    // The section you last had open in this lesson comes back after a reload.
+    const tabKey = `lessonTab:${l.id}`;
+    const savedTab = localStorage.getItem(tabKey);
+    let tab = focus ? 'research' : LESSON_SECTIONS.some((x) => x.id === savedTab) ? savedTab : l.textbook ? 'book' : 'uploads';
     let writingRefs = {}; // book pictures for the page being written
     let writingUrls = {};
     const save = async () => { l.updated = Date.now(); await db.put('lessons', l); };
@@ -1401,7 +1410,7 @@ Write my textbook page for this lesson.` });
       l.finds = n.finds;
       for (const e of l.entries) {
         const x = n.entries.find((y) => y.id === e.id);
-        if (x) Object.assign(e, { videos: x.videos, videoTopics: x.videoTopics, qa: x.qa });
+        if (x) Object.assign(e, { videos: x.videos, videoTopics: x.videoTopics, videoCheck: x.videoCheck, qa: x.qa, mainTag: x.mainTag, tags: x.tags, tagsEdited: x.tagsEdited });
       }
       if (editing === null && tab !== 'book') paint(); // never wipe a half-filled upload form
     };
@@ -1411,7 +1420,8 @@ Write my textbook page for this lesson.` });
 
     const linkLine = (u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(siteOf(u))} ↗</a>`;
     const entryView = async (e) => {
-      const actions = `${videosHtml('entry', e, l.id)}${askHtml('entry', e, l.id)}<div class="entry-actions small">
+      const pool = [...l.entries.flatMap(tagsOf), ...l.finds.flatMap(tagsOf)];
+      const actions = `${tagsHtml(e, l, pool, 'entry')}${videosHtml('entry', e, l.id)}${askHtml('entry', e, l.id)}<div class="entry-actions small">
         ${e.kind === 'upload' ? `<button type="button" class="link" data-edit="${e.id}">Edit</button>` : ''}
         <button type="button" class="link" data-del="${e.id}">Delete</button></div>`;
       const when = `<span class="small muted">${new Date(e.created).toLocaleDateString()}</span>`;
@@ -1500,8 +1510,9 @@ Write my textbook page for this lesson.` });
     };
 
     const wire = () => {
-      $$('[data-view]').forEach((b) => { b.onclick = () => { tab = b.dataset.view; paint(); }; });
+      $$('[data-view]').forEach((b) => { b.onclick = () => { tab = b.dataset.view; localStorage.setItem(tabKey, tab); paint(); }; });
       if (tab === 'research') wireResearch(l, findTag, paint);
+      if (tab === 'uploads') wireTags(paint);
       wireVideos();
       wirePictureCards(); // book pictures in the page open big
       if ($('#add')) $('#add').onclick = () => { editing = 'new'; paint().then(() => $('#u-text').focus()); };
@@ -2058,6 +2069,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     }
     const e = item;
     const blocks = [{ type: 'text', text: [where, techs.length && `Techniques covered: ${techs.join(', ')}`,
+      e.mainTag && `Main tag (what the videos must be about): ${e.mainTag}`, (e.tags || []).length && `Other tags: ${e.tags.join(', ')}`,
       `What I uploaded from class:\n${entryText(e) || '(only photos or PDFs, below)'}`].filter(Boolean).join('\n') }];
     let bytes = 0;
     for (const p of e.pdfs || (e.kind === 'file' && isPdf(e.name, e.blob) ? [{ name: e.name, blob: e.blob }] : [])) {
@@ -2091,8 +2103,8 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
       const l = raw && normLesson(raw);
       const item = l && itemsOf(l, kind).find((x) => x.id === itemId);
       if (!item) return;
-      // A find's videos follow its main tag. If the main tag was changed, its old videos are replaced.
-      const fixed = kind === 'find' && item.mainTag ? item.mainTag : '';
+      // Videos follow the main tag. If the main tag was changed, the old videos are replaced.
+      const fixed = item.mainTag || '';
       const restart = fixed && mainMoved(item);
       const have = restart ? [] : (item.videos || []).map((v) => v.id);
       const cats = fixed ? { ...(restart ? { subs: [] } : item.videoTopics), main: fixed, fixed: true } : item.videoTopics;
@@ -2105,6 +2117,11 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
         const main = fixed || old.main || found.main;
         it.videoTopics = { main, meaning: old.meaning || found.meaning, subs: [...new Set([...(old.subs || []), ...found.subs])].filter((t) => t && t !== main).slice(0, 6) };
         it.videoCheck = VIDEO_CHECK_V;
+        // No tags yet (a new class note): the categories found become its tags.
+        if (!it.tagsEdited && !it.mainTag) it.mainTag = cleanTag(main);
+        if (kind === 'entry' && !it.tagsEdited) {
+          it.tags = [...new Set([...(it.tags || []), ...it.videoTopics.subs.map(cleanTag)])].filter((t) => t && t !== it.mainTag).slice(0, 8);
+        }
         const kept = restart ? [] : it.videos || [];
         it.videos = [...kept, ...found.videos.filter((v) => !kept.some((w) => w.id === v.id))].slice(0, 30);
       });
@@ -2160,13 +2177,13 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
   function recheckOld(l) {
     for (const kind of ['entry', 'find']) {
       for (const it of itemsOf(l, kind)) {
-        if (kind === 'find' && mainMoved(it)) queueVideos(kind, l.id, it.id);
+        if (mainMoved(it)) queueVideos(kind, l.id, it.id);
         else if ((it.videos || []).length && (it.videoCheck || 0) < VIDEO_CHECK_V) queueRecheck(kind, l.id, it.id);
       }
     }
   }
   // A find whose main tag is no longer what its videos were found for.
-  const mainMoved = (f) => Boolean(f.status === 'filed' && f.mainTag && (f.videos || []).length && cleanTag(f.videoTopics?.main) !== f.mainTag);
+  const mainMoved = (f) => Boolean((f.status === undefined || f.status === 'filed') && f.mainTag && (f.videos || []).length && cleanTag(f.videoTopics?.main) !== f.mainTag);
 
   async function removeVideo(kind, lessonId, itemId, videoId) {
     await updateLesson(lessonId, (x) => {
@@ -2372,20 +2389,25 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     </div>`;
   }
 
-  /* Tags on a find: one main tag (what its YouTube videos are about) and other tags. OpenAI
-   * suggests them when filing, and you can change them by hand. Once changed by hand
-   * (f.tagsEdited), filing the find again keeps yours. Changing the main tag finds new videos. */
-  const tagEditing = new Set(); // find ids with the tag editor open
-  function tagsHtml(f, l, index) {
+  /* Tags on a find or a class note: one main tag (what its YouTube videos are about) and other tags.
+   * Finds get them from OpenAI when filed; class notes from their first video search. You can change
+   * them by hand; once you have (item.tagsEdited), they're kept. Changing the main tag finds new videos.
+   * pool: tags in use elsewhere, offered as suggestions. */
+  const tagEditing = new Set(); // ids with the tag editor open
+  function tagsHtml(f, l, pool, kind = 'find') {
     const main = f.mainTag || '';
     const tags = f.tags || [];
-    const at = `data-find="${f.id}" data-lesson="${l.id}"`;
+    const at = `data-find="${f.id}" data-lesson="${l.id}" data-kind="${kind}"`;
+    // Research tags filter the cards when tapped; class note tags are labels.
+    const chip = (t, cls, title = '') => (kind === 'find'
+      ? `<button type="button" class="chip find-tag${cls}" data-tag="${esc(t)}"${title}>`
+      : `<span class="chip${cls}"${title}>`) + `${cls ? '▶ ' : ''}#${esc(t)}${kind === 'find' ? '</button>' : '</span>'}`;
     if (!tagEditing.has(f.id)) {
-      return `<div class="chips find-tags">${main ? `<button type="button" class="chip find-tag find-main" data-tag="${esc(main)}" title="Main tag: the YouTube videos are about this">▶ #${esc(main)}</button>` : ''}
-        ${tags.map((t) => `<button type="button" class="chip find-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}
+      return `<div class="chips find-tags">${main ? chip(main, ' find-main', ' title="Main tag: the YouTube videos are about this"') : ''}
+        ${tags.map((t) => chip(t, '')).join('')}
         <button type="button" class="link small tag-edit-btn" ${at} data-tagedit aria-label="Change tags" title="Change tags">${main || tags.length ? '✎' : '+ Add tags'}</button></div>`;
     }
-    const used = [...new Set([...index.values()].flatMap((x) => tagsOf(x.f)))].filter((t) => t !== main && !tags.includes(t)).sort();
+    const used = [...new Set(pool)].filter((t) => t !== main && !tags.includes(t)).sort();
     return `<div class="tag-editor">
       <div class="chips"><span class="small muted tag-label">Main</span>${main
         ? `<span class="chip tag-chip find-main">▶ #${esc(main)}<button type="button" ${at} data-tagdel="${esc(main)}" aria-label="Remove main tag #${esc(main)}" title="Remove">✕</button></span>`
@@ -2399,26 +2421,33 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     </div>`;
   }
   // fn({ main, tags }) -> { main, tags }. addTags: with no main tag yet, the first tag added becomes it.
-  const setTags = (lessonId, findId, fn) => changeFinds(lessonId, (finds) => finds.map((x) => {
-    if (x.id !== findId) return x;
-    const next = fn({ main: x.mainTag || '', tags: x.tags || [] });
-    const main = cleanTag(next.main);
-    const tags = [...new Set(next.tags.map(cleanTag).filter(Boolean))].filter((t) => t !== main).slice(0, 12);
-    return { ...x, mainTag: main, tags, tagsEdited: true };
-  }));
-  const addTags = (lessonId, findId, text) => setTags(lessonId, findId, ({ main, tags }) => {
+  async function setTags(kind, lessonId, id, fn) {
+    const change = (x) => {
+      if (x.id !== id) return x;
+      const next = fn({ main: x.mainTag || '', tags: x.tags || [] });
+      const main = cleanTag(next.main);
+      const tags = [...new Set(next.tags.map(cleanTag).filter(Boolean))].filter((t) => t !== main).slice(0, 12);
+      return { ...x, mainTag: main, tags, tagsEdited: true };
+    };
+    if (kind === 'find') return changeFinds(lessonId, (finds) => finds.map(change));
+    await updateLesson(lessonId, (x) => { x.entries = x.entries.map(change); });
+    await itemsRepaint?.(lessonId); // the lesson page takes the new tags into its copy and repaints
+  }
+  const addTags = (kind, lessonId, id, text) => setTags(kind, lessonId, id, ({ main, tags }) => {
     const add = String(text).split(',').map(cleanTag).filter(Boolean);
     return main ? { main, tags: [...tags, ...add] } : { main: add[0] || '', tags: [...tags, ...add.slice(1)] };
   });
   // Closing the editor: if the main tag changed, find videos for the new one.
-  async function closeTags(lessonId, findId, paint) {
-    tagEditing.delete(findId);
+  async function closeTags(kind, lessonId, id, paint) {
+    tagEditing.delete(id);
     await paint();
     const l = await db.get('lessons', lessonId);
-    const f = l && normLesson(l).finds.find((x) => x.id === findId);
-    if (f && f.status === 'filed' && f.mainTag && (mainMoved(f) || !(f.videos || []).length && cleanTag(f.videoTopics?.main) !== f.mainTag)) queueVideos('find', lessonId, findId);
+    const f = l && itemsOf(normLesson(l), kind).find((x) => x.id === id);
+    if (f && (f.status === undefined || f.status === 'filed') && f.mainTag
+      && (mainMoved(f) || !(f.videos || []).length && cleanTag(f.videoTopics?.main) !== f.mainTag)) queueVideos(kind, lessonId, id);
   }
   function wireTags(paint) {
+    const who = (b) => [b.dataset.kind || 'find', b.dataset.lesson, b.dataset.find];
     $$('[data-tagedit]').forEach((b) => { b.onclick = async () => {
       tagEditing.add(b.dataset.find);
       await paint();
@@ -2426,35 +2455,34 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     }; });
     $$('[data-tagdone]').forEach((b) => { b.onclick = async () => {
       const box = document.querySelector(`[data-tagin="${b.dataset.find}"]`);
-      if (box?.value.trim()) await addTags(b.dataset.lesson, b.dataset.find, box.value);
-      closeTags(b.dataset.lesson, b.dataset.find, paint);
+      if (box?.value.trim()) await addTags(...who(b), box.value);
+      closeTags(...who(b), paint);
     }; });
-    $$('[data-tagdel]').forEach((b) => { b.onclick = () => setTags(b.dataset.lesson, b.dataset.find, ({ main, tags }) => (main === b.dataset.tagdel
+    $$('[data-tagdel]').forEach((b) => { b.onclick = () => setTags(...who(b), ({ main, tags }) => (main === b.dataset.tagdel
       ? { main: '', tags } : { main, tags: tags.filter((x) => x !== b.dataset.tagdel) })); });
     // ☆ makes a tag the main one; the old main tag becomes an ordinary tag.
-    $$('[data-tagmain]').forEach((b) => { b.onclick = () => setTags(b.dataset.lesson, b.dataset.find, ({ main, tags }) => (
+    $$('[data-tagmain]').forEach((b) => { b.onclick = () => setTags(...who(b), ({ main, tags }) => (
       { main: b.dataset.tagmain, tags: [main, ...tags.filter((x) => x !== b.dataset.tagmain)] })); });
-    $$('[data-tagadd]').forEach((b) => { b.onclick = () => addTags(b.dataset.lesson, b.dataset.find, b.dataset.tagadd); });
+    $$('[data-tagadd]').forEach((b) => { b.onclick = () => addTags(...who(b), b.dataset.tagadd); });
     $$('[data-tagin]').forEach((box) => {
       // Enter or a comma adds what's typed; Escape closes; Backspace in the empty box removes the last tag.
       box.onkeydown = (e) => {
-        const { find, lesson } = box.dataset;
         if (e.key === 'Enter' || e.key === ',') {
           e.preventDefault();
           const v = box.value;
           box.value = '';
-          if (cleanTag(v)) addTags(lesson, find, v);
+          if (cleanTag(v)) addTags(...who(box), v);
         } else if (e.key === 'Escape') {
-          closeTags(lesson, find, paint);
+          closeTags(...who(box), paint);
         } else if (e.key === 'Backspace' && !box.value) {
-          setTags(lesson, find, ({ main, tags }) => (tags.length ? { main, tags: tags.slice(0, -1) } : { main: '', tags }));
+          setTags(...who(box), ({ main, tags }) => (tags.length ? { main, tags: tags.slice(0, -1) } : { main: '', tags }));
         }
       };
       // Picking a suggestion from the list adds it straight away.
       box.oninput = (e) => {
         if (e.inputType === 'insertReplacementText' || !e.inputType) {
           const v = box.value;
-          if ([...(box.list?.options || [])].some((o) => o.value === v)) { box.value = ''; addTags(box.dataset.lesson, box.dataset.find, v); }
+          if ([...(box.list?.options || [])].some((o) => o.value === v)) { box.value = ''; addTags(...who(box), v); }
         }
       };
     });
@@ -2482,7 +2510,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
       ${f.gist ? `<p>${esc(f.gist)}</p>` : ''}
       ${f.why ? `<p class="find-why small">${esc(f.why)}</p>` : ''}
       ${link}
-      ${tagsHtml(f, l, index)}
+      ${tagsHtml(f, l, [...index.values()].flatMap((x) => tagsOf(x.f)))}
       ${links.length || (f.techniques || []).length ? `<div class="find-links small"><span class="muted">Connects to</span>
         ${(f.techniques || []).filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join('')}
         ${links.map((x) => `<a href="${findHref(x.l, x.f)}" data-goto="${x.f.id}">${esc(x.f.title || x.f.raw.slice(0, 40) || 'Untitled find')}</a>${x.l.id !== l.id ? `<span class="muted"> (${esc(x.l.title || 'Untitled')})</span>` : ''}`).join('<span class="muted"> · </span>')}</div>` : ''}
@@ -3010,7 +3038,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
       .forEach((p) => { const n = p.split(' ').length; if (n >= 2 && n <= 5 && bookWords(p).length >= 2) phrases.add(p); });
     add(l.title, 3); phrase(l.title);
     for (const e of l.entries || []) {
-      add([e.text, e.title, e.caption, ...(e.pdfs || []).map((p) => p.name.replace(/\.pdf$/i, ''))].join(' '), 3);
+      add([e.text, e.title, e.caption, ...tagsOf(e), ...(e.pdfs || []).map((p) => p.name.replace(/\.pdf$/i, ''))].join(' '), 3);
       (e.text || '').split('\n').forEach(phrase);
     }
     for (const f of l.finds || []) {
