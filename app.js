@@ -104,6 +104,24 @@
     return new Promise((resolve, reject) => canvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error('Could not save image'))), 'image/jpeg', 0.85));
   }
+  // A picture turned a quarter turn clockwise (or anticlockwise), saved at its own size.
+  async function rotateBlob(blob, clockwise = true) {
+    const src = await toCanvas(blob, 100000);
+    const c = document.createElement('canvas');
+    c.width = src.height;
+    c.height = src.width;
+    const g = c.getContext('2d');
+    g.translate(c.width / 2, c.height / 2);
+    g.rotate((clockwise ? 1 : -1) * Math.PI / 2);
+    g.drawImage(src, -src.width / 2, -src.height / 2);
+    const type = blob.type === 'image/png' ? 'image/png' : 'image/jpeg';
+    return new Promise((resolve, reject) => c.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Could not turn the picture'))), type, 0.92));
+  }
+  // The turn-left / turn-right buttons on a picture; the page wires them.
+  const rotButtons = (attrs) => `<span class="pic-rot">
+      <button type="button" ${attrs} data-dir="left" aria-label="Turn left" title="Turn left">↺</button>
+      <button type="button" ${attrs} data-dir="right" aria-label="Turn right" title="Turn right">↻</button></span>`;
   const thumbOf = async (blob) => (await toCanvas(blob, 480)).toDataURL('image/jpeg', 0.8);
 
   /* ---------- Router ---------- */
@@ -1065,9 +1083,31 @@ ${s.why ? `Why this matters: ${s.why}\n` : ''}The picture for this step shows: $
       ...(l.todos || []).map((td) => ({ id: uid(), kind: 'todo', text: td.text, done: td.done, created: t })),
     ];
   }
+  /* The four parts of a lesson page. Each has its own icon and colour, so you can tell at a glance
+   * whether you're in what came from class or in your own research. */
+  const LESSON_SECTIONS = [
+    { id: 'book', icon: '📖', name: 'Textbook page', what: 'Your study page, written from class notes', head: 'A study page with pictures, written by AI from your class notes and slides.' },
+    { id: 'uploads', icon: '🗂️', name: 'Class notes', what: 'Slides, photos & notes from class', count: (l) => l.entries.length, head: 'Everything from class: your college slides, board photos, briefs, handouts and notes.' },
+    { id: 'research', icon: '🔍', name: 'Research', what: 'Things you found yourself', count: (l) => l.finds.length, head: 'Your own research for this lesson: words, names, links and pictures you collected.' },
+    { id: 'books', icon: '📚', name: 'My books', what: 'Matching pages from your books', head: 'Pages from your own books that match this lesson.' },
+  ];
+  const sectionHead = (id) => {
+    const x = LESSON_SECTIONS.find((y) => y.id === id) || LESSON_SECTIONS[0];
+    return `<header class="ln-head"><span class="ln-icon" aria-hidden="true">${x.icon}</span><div><h2>${x.name}</h2><p class="small muted">${x.head}</p></div></header>`;
+  };
   function normLesson(l) {
     const { notes, photos, files, todos, ...rest } = l;
-    return { ...rest, techniques: l.techniques || [], entries: entriesOf(l), finds: l.finds || [] };
+    return { ...rest, techniques: l.techniques || [], entries: entriesOf(l), finds: (l.finds || []).map(withMainTag) };
+  }
+  // Tags on a find: one main tag (f.mainTag, what its YouTube videos are about) and other tags (f.tags).
+  function cleanTag(t) { return String(t || '').trim().replace(/^#+/, '').replace(/\s+/g, ' ').toLowerCase().slice(0, 40); }
+  const tagsOf = (f) => [...new Set([f.mainTag, ...(f.tags || [])].filter(Boolean))];
+  // Finds filed before main tags existed: the main is their video category, or else their first tag.
+  function withMainTag(f) {
+    if (f.status !== 'filed' || f.mainTag !== undefined) return f;
+    const tags = f.tags || [];
+    const main = cleanTag(f.videoTopics?.main) || tags[0] || '';
+    return { ...f, mainTag: main, tags: tags.filter((t) => t !== main) };
   }
   const allLessons = async () => (await db.all('lessons')).map(normLesson);
   const entryText = (e) => [e.title, e.text, e.caption, e.name, e.url, ...(e.links || []), ...(e.pdfs || []).map((p) => p.name)].filter(Boolean).join(' ');
@@ -1374,14 +1414,14 @@ Write my textbook page for this lesson.` });
       const when = `<span class="small muted">${new Date(e.created).toLocaleDateString()}</span>`;
       if (e.kind === 'upload') {
         const pics = await Promise.all((e.photos || []).map(async (b, i) =>
-          `<button type="button" class="lesson-pic" data-zoom="${e.id}" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>`));
+          `<span class="pic-wrap"><button type="button" class="lesson-pic" data-zoom="${e.id}" data-i="${i}"><img src="${await thumbOf(b)}" alt=""></button>${rotButtons(`data-rot="${e.id}" data-i="${i}"`)}</span>`));
         return `${when}${pics.length ? `<div class="upload-pics">${pics.join('')}</div>` : ''}
           ${(e.pdfs || []).length ? `<ul class="upload-links">${e.pdfs.map((p) => `<li><a href="${urlFor(p.blob)}" target="_blank" rel="noopener">📄 ${esc(p.name)}</a></li>`).join('')}</ul>` : ''}
           ${e.text ? `<p class="notes">${esc(e.text)}</p>` : ''}
           ${(e.links || []).length ? `<ul class="upload-links">${e.links.map((u) => `<li>${linkLine(u)}</li>`).join('')}</ul>` : ''}${actions}`;
       }
       if (e.kind === 'note') return `${when}${e.title ? `<h3>${esc(e.title)}</h3>` : ''}<p class="notes">${esc(e.text)}</p>${actions}`;
-      if (e.kind === 'photo') return `${when}<div class="upload-pics"><button type="button" class="lesson-pic" data-zoom="${e.id}"><img src="${await thumbOf(e.blob)}" alt=""></button></div>
+      if (e.kind === 'photo') return `${when}<div class="upload-pics"><span class="pic-wrap"><button type="button" class="lesson-pic" data-zoom="${e.id}"><img src="${await thumbOf(e.blob)}" alt=""></button>${rotButtons(`data-rot="${e.id}"`)}</span></div>
         ${e.caption ? `<p>${esc(e.caption)}</p>` : ''}${actions}`;
       if (e.kind === 'file') return `${when}<p><a href="${urlFor(e.blob)}" target="_blank" rel="noopener" download="${esc(e.name)}">📄 ${esc(e.name)}</a></p>${actions}`;
       if (e.kind === 'link') return `${when}<p>${linkLine(e.url)}</p>${actions}`;
@@ -1408,7 +1448,7 @@ Write my textbook page for this lesson.` });
       const photoUrls = await Promise.all(lessonPhotos(l).map(thumbOf));
       if (writing !== null) return `<div class="card-body textbook writing">${renderTextbook(writing, photoUrls, { refs: writingRefs, bookUrls: writingUrls }) || `<p class="muted">OpenAI is reading your uploads and looking through your books' pictures…</p>`}</div>`;
       if (!l.textbook) return `<div class="empty"><p>No textbook page yet.</p>
-        <p>${l.entries.length ? `Your uploads are ready. Write the page and OpenAI will turn them into a study page with pictures, adding the explanations your slides and notes skip.` : 'Add your slides, photos, PDFs and notes from class first, under What I uploaded.'}</p></div>`;
+        <p>${l.entries.length ? `Your uploads are ready. Write the page and OpenAI will turn them into a study page with pictures, adding the explanations your slides and notes skip.` : 'Add your slides, photos, PDFs and notes from class first, under Class notes.'}</p></div>`;
       const ctx = { refs: l.textbook.refs || {}, bookUrls: await bookUrlsFor(l.textbook.refs) };
       return `<p class="muted small">Written by AI from your uploads, ${new Date(l.textbook.written).toLocaleDateString()}. Check anything important with your tutor.</p>
         <div class="card-body textbook">${renderTextbook(l.textbook.text, photoUrls, ctx)}</div>`;
@@ -1431,22 +1471,25 @@ Write my textbook page for this lesson.` });
         </div>
         <p class="muted">${esc(fmtDate(l.date))}</p>
         ${l.techniques.length ? `<p>${l.techniques.filter((t) => TECH[t]).map((t) => `<a class="chip" href="#/technique/${t}">${esc(TECH[t].name)}</a>`).join(' ')}</p>` : ''}
-        <div class="seg" role="tablist">
-          <button type="button" data-view="book"${tab === 'book' ? ' class="primary"' : ''}>Textbook page</button>
-          <button type="button" data-view="uploads"${tab === 'uploads' ? ' class="primary"' : ''}>What I uploaded (${l.entries.length})</button>
-          <button type="button" data-view="research"${tab === 'research' ? ' class="primary"' : ''}>Research (${l.finds.length})</button>
-          <button type="button" data-view="books"${tab === 'books' ? ' class="primary"' : ''}>📚 From my books</button>
-        </div>
-        ${tab === 'books' ? `<div style="margin-top:14px">${await booksPanelHtml(l)}</div>` : tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
-          <div class="row" style="margin:14px 0">
+        <nav class="lesson-nav" role="tablist" aria-label="Lesson sections">
+          ${LESSON_SECTIONS.map((x) => `<button type="button" role="tab" class="ln-tab ln-${x.id}" data-view="${x.id}" aria-selected="${tab === x.id}">
+            <span class="ln-icon" aria-hidden="true">${x.icon}</span>
+            <span class="ln-text"><span class="ln-name">${x.name}${x.count ? ` <span class="ln-count">${x.count(l)}</span>` : ''}</span>
+            <span class="ln-what">${x.what}</span></span></button>`).join('')}
+        </nav>
+        <section class="ln-panel ln-${tab}" role="tabpanel">
+        ${sectionHead(tab)}
+        ${tab === 'books' ? await booksPanelHtml(l) : tab === 'research' ? await researchHtml(l, findTag) : tab === 'book' ? `
+          <div class="row" style="margin:0 0 14px">
             ${canWrite ? `<button type="button" class="primary" id="write">${l.textbook ? 'Update from my uploads' : 'Write my textbook page'}</button>` : ''}
             ${writing !== null ? '<span class="muted small">Writing… this takes a minute or two.</span>' : ''}
             ${stale && writing === null ? '<span class="small">You\'ve changed your uploads since this was written.</span>' : ''}
           </div>
           ${keyHint()}
           <div id="book">${await textbookHtml()}</div>` : `
-          ${editing === 'new' ? `<div style="margin:14px 0">${uploadForm()}</div>` : `<div class="row" style="margin:14px 0"><button type="button" class="primary" id="add">+ Add slides, photos, PDFs, links or notes</button>${videosAllButton('entry', l)}</div>`}
-          <div class="entries">${cards.join('') || '<div class="empty">Nothing here yet. Add your college slides (PDF), photos of the board and your samples, assignment briefs, handouts, links and quick notes from class.</div>'}</div>`}`;
+          ${editing === 'new' ? `<div style="margin:0 0 14px">${uploadForm()}</div>` : `<div class="row" style="margin:0 0 14px"><button type="button" class="primary" id="add">+ Add slides, photos, PDFs, links or notes</button>${videosAllButton('entry', l)}</div>`}
+          <div class="entries">${cards.join('') || '<div class="empty">Nothing here yet. Add your college slides (PDF), photos of the board and your samples, assignment briefs, handouts, links and quick notes from class.</div>'}</div>`}
+        </section>`;
       if (draft && $('#f-raw')) $('#f-raw').value = draft;
       if (typing) $('#f-raw')?.focus();
       restoreAsk();
@@ -1464,6 +1507,18 @@ Write my textbook page for this lesson.` });
         if (!confirm('Delete this upload from the lesson?')) return;
         l.entries = l.entries.filter((e) => e.id !== b.dataset.del);
         await save(); paint();
+      }; });
+      $$('[data-rot]').forEach((b) => { b.onclick = async () => {
+        const e = l.entries.find((x) => x.id === b.dataset.rot);
+        if (!e) return;
+        b.disabled = true;
+        try {
+          const right = b.dataset.dir === 'right';
+          if (e.kind === 'upload') e.photos[b.dataset.i] = await rotateBlob(e.photos[b.dataset.i], right);
+          else e.blob = await rotateBlob(e.blob, right);
+          await save();
+        } catch (err) { alert(`Couldn't turn that picture: ${err.message || err}`); }
+        paint();
       }; });
       $$('[data-zoom]').forEach((b) => { b.onclick = () => {
         const e = l.entries.find((x) => x.id === b.dataset.zoom);
@@ -1707,7 +1762,7 @@ Write my textbook page for this lesson.` });
   const FINDS_SYSTEM = `You file research finds for a fashion design student at the British Academy of Fashion Design. While researching an assignment they copy little things that caught their eye: a word, a name, a phrase, a quote, a link, usually with no explanation. Turn what they pasted into tidy reference cards they'll enjoy browsing later, and connect each card to what they've already saved.
 
 Reply with JSON only, in this shape:
-{"finds":[{"quote":"","title":"","kind":"","gist":"","why":"","tags":[],"url":"","related":[],"techniques":[]}]}
+{"finds":[{"quote":"","title":"","kind":"","gist":"","why":"","main":"","tags":[],"url":"","related":[],"techniques":[]}]}
 
 Rules:
 - Usually one card. Make several only when the paste clearly holds separate, unrelated things. A link and the words next to it belong together. "quote" is the exact part of the paste that card is about.
@@ -1715,14 +1770,15 @@ Rules:
 - "kind": one of term, person, brand, technique, fabric, history, reference, idea, fact.
 - "gist": 1 or 2 short sentences on what it is, in plain British English, talking to "you". Only standard, well-known facts. If you don't recognise it or it's ambiguous, say so plainly instead of guessing.
 - "why": one short line on why it might matter for this lesson or assignment, or "" if there's no clear link. Don't force one.
-- "tags": 1 to 3 short lowercase topic tags. Reuse tags already in use whenever they fit, so related cards group together.
+- "main": the main tag: the one specific thing this card is about, 1 to 4 lowercase words, in its fashion sense (e.g. "ruffles", "bias binding", "charles james", "smocking"), not a broad field like "sewing" or "fashion". YouTube videos are found for it. Reuse a tag already in use when it names the same thing.
+- "tags": 1 to 3 other short lowercase tags: wider topics, materials, eras or related ideas, not the main tag again. Reuse tags already in use whenever they fit, so related cards group together.
 - "url": a link from the quote, exactly as pasted, or "". Never make up a URL. You can't open links: judge them from the URL and the words around them.
 - "related": ids of saved finds that genuinely connect (same person or label, same technique or material, influence, same era or movement). Only real connections; [] is fine.
 - "techniques": ids from the app's technique list that the find is directly about; usually [].
 - Sometimes they attach pictures, a PDF, a video or an EPUB book, with or without words. Then make exactly one card about what's attached, and base it on what you can actually see or read (e.g. name the stitch or bead technique a photo shows). Put "" in "quote".
 - Sometimes it's their own research topic (e.g. "Beading") rather than a lesson. Then "why" is one short line on what it would take to try it (materials, how hard, what to practise first), or "".`;
 
-  const findText = (f) => [f.title, f.gist, f.why, f.raw, f.url, ...(f.tags || [])].filter(Boolean).join(' ');
+  const findText = (f) => [f.title, f.gist, f.why, f.raw, f.url, ...tagsOf(f)].filter(Boolean).join(' ');
   const urlsIn = (s) => (String(s || '').match(/https?:\/\/[^\s<>"'\])]+|\bwww\.[^\s<>"'\])]+/gi) || [])
     .map((u) => (/^https?:/i.test(u) ? u : `https://${u}`));
 
@@ -1775,7 +1831,11 @@ Rules:
         raw: list.length === 1 ? raw : quote || raw,
         title: str(c.title, 120), gist: str(c.gist, 700), why: str(c.why, 300),
         kind: FIND_KINDS[c.kind] ? c.kind : 'fact',
-        tags: [...new Set((Array.isArray(c.tags) ? c.tags : []).map((t) => str(t, 30).toLowerCase().replace(/^#/, '')).filter(Boolean))].slice(0, 4),
+        ...(() => {
+          const tags = [...new Set((Array.isArray(c.tags) ? c.tags : []).map(cleanTag).filter(Boolean))];
+          const mainTag = cleanTag(c.main) || tags[0] || '';
+          return { mainTag, tags: tags.filter((t) => t !== mainTag).slice(0, 4) };
+        })(),
         url,
         related: [...new Set(Array.isArray(c.related) ? c.related : [])].filter((id) => known.has(id)).slice(0, 8),
         techniques: (Array.isArray(c.techniques) ? c.techniques : []).filter((id) => TECH[id]).slice(0, 3),
@@ -1795,7 +1855,7 @@ Rules:
       const { f, l } = me;
       const others = [...index.values()].filter((x) => x.f.id !== findId && x.f.status === 'filed')
         .sort((a, b) => b.f.created - a.f.created).slice(0, 250);
-      const tags = [...new Set(others.flatMap((x) => x.f.tags || []))];
+      const tags = [...new Set(others.flatMap((x) => tagsOf(x.f)))];
       const brief = l.textbook?.text.match(/## The assignment\n([\s\S]*?)(?=\n## |$)/)?.[1]?.trim().slice(0, 1500);
       const prompt = `${l.topic ? 'My own research topic' : 'Lesson'}: ${l.title || 'Untitled'}
 ${brief ? `The assignment (from this lesson's textbook page):\n${brief}\n` : ''}
@@ -1804,8 +1864,8 @@ ${TECHNIQUES.map((t) => `${t.id}: ${t.name}`).join('\n')}
 
 Tags already in use: ${tags.join(', ') || '(none yet)'}
 
-Finds already saved (id | title | tags | lesson):
-${others.map((x) => `${x.f.id} | ${x.f.title} | ${(x.f.tags || []).join(', ')} | ${x.l.title || 'Untitled'}`).join('\n') || '(none yet)'}
+Finds already saved (id | title | main tag | other tags | lesson):
+${others.map((x) => `${x.f.id} | ${x.f.title} | ${x.f.mainTag || ''} | ${(x.f.tags || []).join(', ')} | ${x.l.title || 'Untitled'}`).join('\n') || '(none yet)'}
 
 ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything, just attached the files below.'}`;
       const files = await findFileBlocks(f.files);
@@ -1818,7 +1878,7 @@ ${f.raw ? `What I just pasted:\n"""\n${f.raw}\n"""` : 'I didn\'t write anything,
         if (at < 0) return finds; // deleted while OpenAI was working
         const cur = finds[at]; // the saved find, with any progress made while OpenAI was working
         const keep = { files: cur.files, stage: cur.stage, verdict: cur.verdict, triedNote: cur.triedNote, videos: cur.videos, videoTopics: cur.videoTopics, qa: cur.qa,
-          ...(cur.tagsEdited ? { tags: cur.tags, tagsEdited: true } : {}) };
+          ...(cur.tagsEdited ? { mainTag: cur.mainTag || '', tags: cur.tags, tagsEdited: true } : {}) };
         const made = cards.map((c, i) => ({ ...c, ...(i ? {} : keep), id: i ? uid() : findId, created: f.created + i, status: 'filed' }));
         newCards = made.filter((c) => !(c.videos || []).length).map((c) => c.id);
         return [...finds.slice(0, at), ...made, ...finds.slice(at + 1)];
@@ -1926,7 +1986,8 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
 
   // Returns { main, subs, videos: [{ id, title, author, why, topic }] }, videos checked twice.
   async function searchVideos(blocks, have, cats) {
-    const used = cats?.main ? `Categories already in use: main "${cats.main}"${cats.subs?.length ? `; subcategories ${cats.subs.map((x) => `"${x}"`).join(', ')}` : ''}.${cats.meaning ? ` Meaning: ${cats.meaning}` : ''}\n` : '';
+    const used = cats?.fixed ? `The main category is fixed, chosen by the student: "${cats.main}". Use exactly that as "main" and search for it in its fashion sense.${cats.subs?.length ? ` Subcategories already in use: ${cats.subs.map((x) => `"${x}"`).join(', ')}.` : ''}${cats.meaning ? ` Meaning: ${cats.meaning}` : ''}\n`
+      : cats?.main ? `Categories already in use: main "${cats.main}"${cats.subs?.length ? `; subcategories ${cats.subs.map((x) => `"${x}"`).join(', ')}` : ''}.${cats.meaning ? ` Meaning: ${cats.meaning}` : ''}\n` : '';
     const res = await openaiPost('responses', {
       instructions: VIDEOS_SYSTEM,
       tools: [{ type: 'web_search', filters: { allowed_domains: ['youtube.com'] } }],
@@ -1942,7 +2003,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     let reply = {};
     try { reply = JSON.parse(text.match(/\{[\s\S]*\}/)?.[0] || '{}'); } catch { /* nothing usable */ }
     const clean = (x) => String(x || '').trim().slice(0, 80);
-    const main = clean(reply.main) || cats?.main || '';
+    const main = (cats?.fixed && cats.main) || clean(reply.main) || cats?.main || '';
     const meaning = String(reply.meaning || cats?.meaning || '').trim().slice(0, 300);
     const subs = [...new Set((Array.isArray(reply.subs) ? reply.subs : []).map(clean).filter((x) => x && x !== main))].slice(0, 4);
     const known = [main, ...subs];
@@ -1976,7 +2037,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     if (kind === 'find') {
       const f = item;
       const text = [where, f.title && `What I found: ${f.title}`, f.gist, f.why && `Why it matters: ${f.why}`,
-        (f.tags || []).length && `Tags: ${f.tags.join(', ')}`, f.url && `Link: ${f.url}`, f.raw && `What I pasted:\n"""\n${f.raw}\n"""`].filter(Boolean).join('\n');
+        f.mainTag && `Main tag (what the videos must be about): ${f.mainTag}`, (f.tags || []).length && `Other tags: ${f.tags.join(', ')}`, f.url && `Link: ${f.url}`, f.raw && `What I pasted:\n"""\n${f.raw}\n"""`].filter(Boolean).join('\n');
       return [{ type: 'text', text }, ...await findFileBlocks((f.files || []).filter((x) => fileKind(x) !== 'epub'))];
     }
     const e = item;
@@ -2014,17 +2075,22 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
       const l = raw && normLesson(raw);
       const item = l && itemsOf(l, kind).find((x) => x.id === itemId);
       if (!item) return;
-      const have = (item.videos || []).map((v) => v.id);
-      const found = await searchVideos(await videoSubject(kind, l, item), have, item.videoTopics);
+      // A find's videos follow its main tag. If the main tag was changed, its old videos are replaced.
+      const fixed = kind === 'find' && item.mainTag ? item.mainTag : '';
+      const restart = fixed && mainMoved(item);
+      const have = restart ? [] : (item.videos || []).map((v) => v.id);
+      const cats = fixed ? { ...(restart ? { subs: [] } : item.videoTopics), main: fixed, fixed: true } : item.videoTopics;
+      const found = await searchVideos(await videoSubject(kind, l, item), have, cats);
       if (!found.videos.length) videoErrors.set(itemId, have.length ? 'No more videos that really fit.' : 'No videos that really fit this one.');
       await updateLesson(lessonId, (x) => {
         const it = itemsOf(x, kind).find((y) => y.id === itemId);
         if (!it) return;
-        const old = it.videoTopics || { main: '', subs: [] };
-        const main = old.main || found.main;
+        const old = restart ? { main: '', subs: [] } : it.videoTopics || { main: '', subs: [] };
+        const main = fixed || old.main || found.main;
         it.videoTopics = { main, meaning: old.meaning || found.meaning, subs: [...new Set([...(old.subs || []), ...found.subs])].filter((t) => t && t !== main).slice(0, 6) };
         it.videoCheck = VIDEO_CHECK_V;
-        it.videos = [...(it.videos || []), ...found.videos.filter((v) => !(it.videos || []).some((w) => w.id === v.id))].slice(0, 30);
+        const kept = restart ? [] : it.videos || [];
+        it.videos = [...kept, ...found.videos.filter((v) => !kept.some((w) => w.id === v.id))].slice(0, 30);
       });
     } catch (err) {
       console.error(err);
@@ -2077,9 +2143,14 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
   // Saved videos not yet checked with the current check get checked once, quietly, when a page opens.
   function recheckOld(l) {
     for (const kind of ['entry', 'find']) {
-      for (const it of itemsOf(l, kind)) if ((it.videos || []).length && (it.videoCheck || 0) < VIDEO_CHECK_V) queueRecheck(kind, l.id, it.id);
+      for (const it of itemsOf(l, kind)) {
+        if (kind === 'find' && mainMoved(it)) queueVideos(kind, l.id, it.id);
+        else if ((it.videos || []).length && (it.videoCheck || 0) < VIDEO_CHECK_V) queueRecheck(kind, l.id, it.id);
+      }
     }
   }
+  // A find whose main tag is no longer what its videos were found for.
+  const mainMoved = (f) => Boolean(f.status === 'filed' && f.mainTag && (f.videos || []).length && cleanTag(f.videoTopics?.main) !== f.mainTag);
 
   async function removeVideo(kind, lessonId, itemId, videoId) {
     await updateLesson(lessonId, (x) => {
@@ -2268,7 +2339,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     const pics = files.filter((x) => x.kind === 'image');
     const vids = files.filter((x) => x.kind === 'video');
     const docs = files.filter((x) => x.kind === 'pdf' || x.kind === 'epub');
-    return `${pics.length ? `<div class="find-pics">${pics.map((x) => `<button type="button" class="lesson-pic" data-fzoom="${f.id}" data-i="${x.i}"><img src="${urlFor(x.blob)}" alt="${esc(x.name || 'Attached picture')}"></button>`).join('')}</div>` : ''}
+    return `${pics.length ? `<div class="find-pics">${pics.map((x) => `<span class="pic-wrap"><button type="button" class="lesson-pic" data-fzoom="${f.id}" data-i="${x.i}"><img src="${urlFor(x.blob)}" alt="${esc(x.name || 'Attached picture')}"></button>${rotButtons(`data-frot="${f.id}" data-i="${x.i}"`)}</span>`).join('')}</div>` : ''}
       ${vids.map((x) => `<video src="${urlFor(x.blob)}" controls preload="metadata" playsinline></video>`).join('')}
       ${docs.length ? `<ul class="upload-links small">${docs.map((x) => `<li><a href="${urlFor(x.blob)}" target="_blank" rel="noopener"${x.kind === 'epub' ? ` download="${esc(x.name || 'book.epub')}"` : ''}>${x.kind === 'epub' ? '📘' : '📄'} ${esc(x.name || x.kind.toUpperCase())}</a></li>`).join('')}</ul>` : ''}`;
   }
@@ -2285,28 +2356,52 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     </div>`;
   }
 
-  /* Tags on a find: OpenAI suggests them when filing, and you can change them by hand.
-   * Once changed by hand (f.tagsEdited), filing the find again keeps yours. */
+  /* Tags on a find: one main tag (what its YouTube videos are about) and other tags. OpenAI
+   * suggests them when filing, and you can change them by hand. Once changed by hand
+   * (f.tagsEdited), filing the find again keeps yours. Changing the main tag finds new videos. */
   const tagEditing = new Set(); // find ids with the tag editor open
-  const cleanTag = (t) => String(t || '').trim().replace(/^#+/, '').replace(/\s+/g, ' ').toLowerCase().slice(0, 30);
   function tagsHtml(f, l, index) {
+    const main = f.mainTag || '';
     const tags = f.tags || [];
     const at = `data-find="${f.id}" data-lesson="${l.id}"`;
     if (!tagEditing.has(f.id)) {
-      return `<div class="chips find-tags">${tags.map((t) => `<button type="button" class="chip find-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}
-        <button type="button" class="link small tag-edit-btn" ${at} data-tagedit aria-label="Change tags" title="Change tags">${tags.length ? '✎' : '+ Add tags'}</button></div>`;
+      return `<div class="chips find-tags">${main ? `<button type="button" class="chip find-tag find-main" data-tag="${esc(main)}" title="Main tag: the YouTube videos are about this">▶ #${esc(main)}</button>` : ''}
+        ${tags.map((t) => `<button type="button" class="chip find-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}
+        <button type="button" class="link small tag-edit-btn" ${at} data-tagedit aria-label="Change tags" title="Change tags">${main || tags.length ? '✎' : '+ Add tags'}</button></div>`;
     }
-    const used = [...new Set([...index.values()].flatMap((x) => x.f.tags || []))].filter((t) => !tags.includes(t)).sort();
+    const used = [...new Set([...index.values()].flatMap((x) => tagsOf(x.f)))].filter((t) => t !== main && !tags.includes(t)).sort();
     return `<div class="tag-editor">
-      <div class="chips">${tags.map((t) => `<span class="chip tag-chip">#${esc(t)}<button type="button" ${at} data-tagdel="${esc(t)}" aria-label="Remove #${esc(t)}" title="Remove">✕</button></span>`).join('') || '<span class="small muted">No tags yet.</span>'}</div>
-      <div class="row"><input type="text" ${at} data-tagin="${f.id}" list="tags-${f.id}" placeholder="Type a tag, press Enter" maxlength="40" autocomplete="off">
+      <div class="chips"><span class="small muted tag-label">Main</span>${main
+        ? `<span class="chip tag-chip find-main">▶ #${esc(main)}<button type="button" ${at} data-tagdel="${esc(main)}" aria-label="Remove main tag #${esc(main)}" title="Remove">✕</button></span>`
+        : '<span class="small muted">None yet. Tap ☆ on a tag below to make it the main one.</span>'}</div>
+      <p class="small muted">The YouTube videos are found for the main tag.</p>
+      <div class="chips"><span class="small muted tag-label">Other</span>${tags.map((t) => `<span class="chip tag-chip">#${esc(t)}<button type="button" ${at} data-tagmain="${esc(t)}" aria-label="Make #${esc(t)} the main tag" title="Make main tag">☆</button><button type="button" ${at} data-tagdel="${esc(t)}" aria-label="Remove #${esc(t)}" title="Remove">✕</button></span>`).join('') || '<span class="small muted">No other tags yet.</span>'}</div>
+      <div class="row"><input type="text" ${at} data-tagin="${f.id}" list="tags-${f.id}" placeholder="${main ? 'Type a tag, press Enter' : 'Type the main tag, press Enter'}" maxlength="40" autocomplete="off">
         <datalist id="tags-${f.id}">${used.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
         <button type="button" class="primary" ${at} data-tagdone>Done</button></div>
       ${used.length ? `<div class="chips tag-suggest"><span class="small muted">Tap to add:</span>${used.slice(0, 12).map((t) => `<button type="button" class="chip" ${at} data-tagadd="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''}
     </div>`;
   }
-  const setTags = (lessonId, findId, fn) => changeFinds(lessonId, (finds) => finds.map((x) => (x.id === findId
-    ? { ...x, tags: [...new Set(fn(x.tags || []).map(cleanTag).filter(Boolean))].slice(0, 12), tagsEdited: true } : x)));
+  // fn({ main, tags }) -> { main, tags }. addTags: with no main tag yet, the first tag added becomes it.
+  const setTags = (lessonId, findId, fn) => changeFinds(lessonId, (finds) => finds.map((x) => {
+    if (x.id !== findId) return x;
+    const next = fn({ main: x.mainTag || '', tags: x.tags || [] });
+    const main = cleanTag(next.main);
+    const tags = [...new Set(next.tags.map(cleanTag).filter(Boolean))].filter((t) => t !== main).slice(0, 12);
+    return { ...x, mainTag: main, tags, tagsEdited: true };
+  }));
+  const addTags = (lessonId, findId, text) => setTags(lessonId, findId, ({ main, tags }) => {
+    const add = String(text).split(',').map(cleanTag).filter(Boolean);
+    return main ? { main, tags: [...tags, ...add] } : { main: add[0] || '', tags: [...tags, ...add.slice(1)] };
+  });
+  // Closing the editor: if the main tag changed, find videos for the new one.
+  async function closeTags(lessonId, findId, paint) {
+    tagEditing.delete(findId);
+    await paint();
+    const l = await db.get('lessons', lessonId);
+    const f = l && normLesson(l).finds.find((x) => x.id === findId);
+    if (f && f.status === 'filed' && f.mainTag && (mainMoved(f) || !(f.videos || []).length && cleanTag(f.videoTopics?.main) !== f.mainTag)) queueVideos('find', lessonId, findId);
+  }
   function wireTags(paint) {
     $$('[data-tagedit]').forEach((b) => { b.onclick = async () => {
       tagEditing.add(b.dataset.find);
@@ -2315,12 +2410,15 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     }; });
     $$('[data-tagdone]').forEach((b) => { b.onclick = async () => {
       const box = document.querySelector(`[data-tagin="${b.dataset.find}"]`);
-      if (box?.value.trim()) await setTags(b.dataset.lesson, b.dataset.find, (t) => [...t, ...box.value.split(',')]);
-      tagEditing.delete(b.dataset.find);
-      paint();
+      if (box?.value.trim()) await addTags(b.dataset.lesson, b.dataset.find, box.value);
+      closeTags(b.dataset.lesson, b.dataset.find, paint);
     }; });
-    $$('[data-tagdel]').forEach((b) => { b.onclick = () => setTags(b.dataset.lesson, b.dataset.find, (t) => t.filter((x) => x !== b.dataset.tagdel)); });
-    $$('[data-tagadd]').forEach((b) => { b.onclick = () => setTags(b.dataset.lesson, b.dataset.find, (t) => [...t, b.dataset.tagadd]); });
+    $$('[data-tagdel]').forEach((b) => { b.onclick = () => setTags(b.dataset.lesson, b.dataset.find, ({ main, tags }) => (main === b.dataset.tagdel
+      ? { main: '', tags } : { main, tags: tags.filter((x) => x !== b.dataset.tagdel) })); });
+    // ☆ makes a tag the main one; the old main tag becomes an ordinary tag.
+    $$('[data-tagmain]').forEach((b) => { b.onclick = () => setTags(b.dataset.lesson, b.dataset.find, ({ main, tags }) => (
+      { main: b.dataset.tagmain, tags: [main, ...tags.filter((x) => x !== b.dataset.tagmain)] })); });
+    $$('[data-tagadd]').forEach((b) => { b.onclick = () => addTags(b.dataset.lesson, b.dataset.find, b.dataset.tagadd); });
     $$('[data-tagin]').forEach((box) => {
       // Enter or a comma adds what's typed; Escape closes; Backspace in the empty box removes the last tag.
       box.onkeydown = (e) => {
@@ -2329,19 +2427,18 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
           e.preventDefault();
           const v = box.value;
           box.value = '';
-          if (cleanTag(v)) setTags(lesson, find, (t) => [...t, ...v.split(',')]);
+          if (cleanTag(v)) addTags(lesson, find, v);
         } else if (e.key === 'Escape') {
-          tagEditing.delete(find);
-          paint();
+          closeTags(lesson, find, paint);
         } else if (e.key === 'Backspace' && !box.value) {
-          setTags(lesson, find, (t) => t.slice(0, -1));
+          setTags(lesson, find, ({ main, tags }) => (tags.length ? { main, tags: tags.slice(0, -1) } : { main: '', tags }));
         }
       };
       // Picking a suggestion from the list adds it straight away.
       box.oninput = (e) => {
         if (e.inputType === 'insertReplacementText' || !e.inputType) {
           const v = box.value;
-          if ([...(box.list?.options || [])].some((o) => o.value === v)) { box.value = ''; setTags(box.dataset.lesson, box.dataset.find, (t) => [...t, v]); }
+          if ([...(box.list?.options || [])].some((o) => o.value === v)) { box.value = ''; addTags(box.dataset.lesson, box.dataset.find, v); }
         }
       };
     });
@@ -2381,7 +2478,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
   }
 
   const tagFilter = (finds, state) => {
-    const tags = [...new Set(finds.flatMap((f) => f.tags || []))].sort();
+    const tags = [...new Set(finds.flatMap(tagsOf))].sort();
     if (!tags.length) return '';
     return `<div class="chips find-filter">
       <button type="button" class="chip${state.tag ? '' : ' on'}" data-filter="">All</button>
@@ -2396,7 +2493,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
   async function researchHtml(l, state) {
     const index = await findIndex();
     const finds = [...l.finds].sort((a, b) => b.created - a.created);
-    const shown = finds.filter((f) => (!state.tag || (f.tags || []).includes(state.tag)) && (!l.topic || inStage(f, state.stage)));
+    const shown = finds.filter((f) => (!state.tag || tagsOf(f).includes(state.tag)) && (!l.topic || inStage(f, state.stage)));
     const pending = state.files || [];
     return `
       <div class="entry entry-form find-paste">
@@ -2450,6 +2547,18 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
     }; });
     // Saved as you go, without repainting, so typing isn't interrupted.
     $$('.find-tried-note').forEach((t) => { t.onchange = () => setFind(t, { triedNote: t.value.trim() }); });
+    $$('[data-frot]').forEach((b) => { b.onclick = async () => {
+      const me = (await findIndex()).get(b.dataset.frot);
+      const x = me?.f.files?.[b.dataset.i];
+      if (!x) return;
+      b.disabled = true;
+      try {
+        const blob = await rotateBlob(x.blob, b.dataset.dir === 'right');
+        await changeFinds(me.l.id, (finds) => finds.map((f) => (f.id === me.f.id
+          ? { ...f, files: f.files.map((y, i) => (i === Number(b.dataset.i) ? { ...y, blob, type: blob.type } : y)) } : f)));
+      } catch (err) { alert(`Couldn't turn that picture: ${err.message || err}`); }
+      paint();
+    }; });
     $$('[data-fzoom]').forEach((b) => { b.onclick = async () => {
       const x = (await findIndex()).get(b.dataset.fzoom)?.f.files?.[b.dataset.i];
       if (x) openLightbox(urlFor(x.blob), x.name || 'Attached picture');
@@ -2520,7 +2629,7 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
       const topics = (await allLessons()).filter((l) => l.topic).sort((a, b) => (b.updated || 0) - (a.updated || 0));
       const topicFinds = all.filter(({ l }) => l.topic).map((x) => x.f);
       const q = boardFilter.q.toLowerCase();
-      const shown = all.filter(({ f, l }) => (!boardFilter.tag || (f.tags || []).includes(boardFilter.tag))
+      const shown = all.filter(({ f, l }) => (!boardFilter.tag || tagsOf(f).includes(boardFilter.tag))
         && (!boardFilter.stage || (l.topic && inStage(f, boardFilter.stage)))
         && (!q || findText(f).toLowerCase().includes(q)));
       const typing = document.activeElement?.id === 'fb-q';
@@ -2882,10 +2991,10 @@ ${list.map((v, i) => `${i + 1}. Category: ${v.topic || cats.main || '?'} | Title
       (e.text || '').split('\n').forEach(phrase);
     }
     for (const f of l.finds || []) {
-      add([f.title, ...(f.tags || [])].join(' '), 2.5);
+      add([f.title, ...tagsOf(f)].join(' '), 2.5);
       add(f.raw, 1.5);
       phrase(f.title);
-      (f.tags || []).forEach(phrase);
+      tagsOf(f).forEach(phrase);
     }
     for (const t of l.techniques || []) if (TECH[t]) { add(TECH[t].name, 2); phrase(TECH[t].name); }
     for (const m of (l.textbook?.text || '').matchAll(/\*\*([^*]{3,60})\*\*/g)) { add(m[1], 1.5); phrase(m[1]); }

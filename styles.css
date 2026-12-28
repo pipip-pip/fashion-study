@@ -643,3 +643,46 @@ mark { background: color-mix(in srgb, var(--progress) 30%, transparent); color: 
 .ask-box [data-askgo], .tag-editor [data-tagdone] { padding: 4px 12px; font-size: 0.72rem; line-height: 1.4; }
 .ask-box textarea { padding: 6px 8px; }
 .tag-editor input { padding: 4px 8px; font-size: 0.85rem; }
+
+/* A find's main tag: its YouTube videos are about this one */
+.find-main { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.tag-label { min-width: 3.2em; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.68rem; }
+.tag-editor > p { margin: 0; }
+
+/* Lesson page sections: each has its own icon and colour, so class material and your own
+   research never look alike. The open section is a tinted panel with a header. */
+.lesson-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-top: 18px; }
+.ln-book { --sec: var(--made); }
+.ln-uploads { --sec: var(--studied); }
+.ln-research { --sec: var(--progress); }
+.ln-books { --sec: var(--accent); }
+.ln-tab {
+  display: flex; align-items: flex-start; gap: 10px; text-align: left; padding: 10px 12px;
+  background: var(--card); color: var(--ink); border: 1px solid var(--line); border-top: 3px solid var(--sec);
+  letter-spacing: normal; text-transform: none; font-family: var(--sans); cursor: pointer; min-height: 0;
+}
+.ln-tab:hover { background: color-mix(in srgb, var(--sec) 10%, var(--card)); }
+.ln-tab[aria-selected="true"] { background: color-mix(in srgb, var(--sec) 18%, var(--card)); border-color: var(--sec); border-top-width: 3px; }
+.ln-icon { font-size: 1.4rem; line-height: 1; }
+.ln-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ln-name { font-weight: 600; font-size: 0.95rem; }
+.ln-count { display: inline-block; font-size: 0.72rem; font-weight: 600; padding: 1px 7px; border-radius: 10px; background: var(--sec); color: var(--paper); vertical-align: 1px; }
+.ln-what { font-size: 0.78rem; color: var(--muted); line-height: 1.3; }
+.ln-panel { margin-top: 12px; padding: 16px; border: 1px solid color-mix(in srgb, var(--sec) 45%, var(--line)); border-left: 4px solid var(--sec); background: color-mix(in srgb, var(--sec) 5%, var(--paper)); }
+.ln-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.ln-head h2 { margin: 0; padding: 0; border: 0; color: var(--sec); font-family: var(--serif); font-size: 1.35rem; font-weight: normal; letter-spacing: normal; text-transform: none; }
+.ln-head p { margin: 2px 0 0; }
+.ln-head .ln-icon { font-size: 1.8rem; }
+.ln-panel .entry, .ln-panel .find { border-left: 3px solid var(--sec); }
+.ln-panel button.primary { background: var(--sec); border-color: var(--sec); color: var(--paper); }
+@media (max-width: 560px) {
+  .lesson-nav { grid-template-columns: 1fr 1fr; }
+  .ln-what { display: none; }
+}
+
+/* Turning an uploaded picture: small turn-left / turn-right buttons over its bottom corner */
+.pic-wrap { position: relative; display: inline-block; }
+.pic-rot { position: absolute; right: 4px; bottom: 4px; display: flex; gap: 3px; }
+.pic-rot button { min-height: 0; padding: 2px 7px; font-size: 0.85rem; line-height: 1.2; letter-spacing: normal;
+  background: color-mix(in srgb, var(--paper) 85%, transparent); color: var(--ink); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; }
+.pic-rot button:hover { background: var(--card); }
