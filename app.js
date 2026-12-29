@@ -1570,9 +1570,9 @@ Write my textbook page for this lesson.` });
       const section = (cls, no, title, sub, html) => `<section class="note-sec ${cls}">
           <h3 class="sec-title"><span class="sec-no">${no}</span>${title}${sub ? ` <span class="sec-sub">${sub}</span>` : ''}</h3>${html}</section>`;
       return `${head}
-        ${section('sec-did', 'i', 'What I did', '', content)}
-        ${videos.trim() ? section('sec-explore', 'ii', 'Explore further', 'on YouTube', videos) : ''}
-        ${section('sec-ask', videos.trim() ? 'iii' : 'ii', 'Questions', 'answered by AI from this note', askHtml('entry', e, l.id, { always: true }))}`;
+        ${section('sec-did', '1', 'What I did', '', content)}
+        ${videos.trim() ? section('sec-explore', '2', 'Explore further', 'on YouTube', videos) : ''}
+        ${section('sec-ask', videos.trim() ? '3' : '2', 'Questions', 'answered by AI from this note', askHtml('entry', e, l.id, { always: true }))}`;
     };
 
     // One form for everything: photos, links and a note together.

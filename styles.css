@@ -814,9 +814,10 @@ input[type="text"].frame-label:focus { outline: none; border-bottom: 1px solid v
 .note-tagline .credit-list { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0; line-height: 1.6; }
 .note-tagline .tag-edit-btn { margin-left: 2px; }
 .note-sec { margin-top: 26px; }
-.sec-title { display: flex; align-items: baseline; gap: 10px; margin: 0 0 14px; padding-bottom: 6px; border-bottom: 1px solid var(--line);
+.sec-title { display: flex; align-items: baseline; gap: 12px; margin: 0 0 14px; padding-bottom: 6px; border-bottom: 1px solid var(--line);
   font-family: var(--serif); font-size: 1.35rem; font-style: italic; font-weight: normal; color: var(--ink); }
-.sec-no { font-family: var(--sans); font-style: normal; font-size: 0.66rem; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--sec, var(--muted)); min-width: 1.6em; }
+.sec-no { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2.1rem; height: 2.1rem; align-self: center;
+  border: 1px solid var(--sec, var(--ink)); border-radius: 50%; font-family: var(--serif); font-style: normal; font-size: 1.25rem; line-height: 1; color: var(--sec, var(--ink)); }
 .sec-sub { font-family: var(--sans); font-style: normal; font-size: 0.7rem; letter-spacing: 0.08em; color: var(--muted); }
 .sec-did .note-text { margin-bottom: 18px; }
 .pics-actions { gap: 8px; margin: 12px 0 4px; }
